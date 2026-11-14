@@ -1,0 +1,1 @@
+ C:\\Users\\Merqace\\Downloads\\ABDM\\Compressed\\MovieStack\\MovieStack\\.dart_tool\\flutter_build\\689d8c95b4c0bffa5827c99937348da8\\native_assets.json: 
