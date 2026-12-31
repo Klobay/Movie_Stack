@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moviestack/auth_screens.dart';
 import 'package:moviestack/home_screens.dart';
-import 'package:moviestack/library_screen.dart';
 import 'package:moviestack/main.dart';
 import 'package:moviestack/models.dart';
 import 'package:moviestack/motion.dart';
@@ -172,6 +171,33 @@ void main() {
     await stop(t);
   });
 
+  testWidgets('library filters combine on the page, count, and clear', (t) async {
+    await start(t);
+    int cards() => find.byType(PosterCard).evaluate().length;
+    final all = store.items.length, movies = store.items.where((m) => !m.isTv).length;
+    expect(cards(), all);
+    await t.tap(find.text('Movies  $movies'));
+    await settle(t, 4);
+    expect(cards(), movies);
+    final wished = store.items.where((m) => !m.isTv && m.status == WatchStatus.wishlist).length;
+    await t.tap(find.bySemanticsLabel('Wishlist, $wished'));
+    await settle(t, 4);
+    expect(cards(), wished);
+    await t.tap(find.bySemanticsLabel('Wishlist, $wished'));
+    await settle(t, 4);
+    expect(cards(), movies);
+    await t.tap(find.text('Newest added'));
+    await settle(t);
+    await t.tap(find.text('A to Z'));
+    await settle(t);
+    expect(find.text('A to Z'), findsOneWidget);
+    await t.tap(find.bySemanticsLabel('Clear filters'));
+    await settle(t, 4);
+    expect(cards(), all);
+    expect(find.bySemanticsLabel('Clear filters'), findsNothing);
+    await stop(t);
+  });
+
   testWidgets('one tap marks an episode, another takes it back', (t) async {
     await start(t);
     await t.tap(find.bySemanticsLabel('Open Dark'));
@@ -246,7 +272,6 @@ void main() {
       final n = Navigator.of(nav.context);
       for (final page in <Widget>[
         TitleScreen(store.items.firstWhere((m) => m.isTv), heroTag: 'x'),
-        const AllTitlesScreen(LibraryQuery()),
         const AuthScreen(),
         const AuthScreen(signUp: true),
         const WelcomeScreen(),

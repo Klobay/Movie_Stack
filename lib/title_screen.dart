@@ -332,7 +332,7 @@ class _TitleState extends State<TitleScreen> {
                           redraw(() => region = x);
                           Navigator.pop(d);
                           await (await SharedPreferences.getInstance()).setString('region', x);
-                        }, icon: x == region ? Icons.check_rounded : null, color: x == region ? C.gold : C.ink),
+                        }, chosen: x == region),
                     ]);
                   }),
                   child: ConstrainedBox(
@@ -530,19 +530,24 @@ class InfoRow extends StatelessWidget {
   final Widget? leading;
   final IconData? icon;
   final Color color;
-  const InfoRow(this.label, this.value, this.onTap, {super.key, this.leading, this.icon, this.color = C.ink});
+
+  /// Set when the row is one choice in a list: the chosen one gets a tick, the rest no arrow.
+  final bool? chosen;
+  const InfoRow(this.label, this.value, this.onTap, {super.key, this.leading, this.icon, this.color = C.ink, this.chosen});
   @override
   Widget build(BuildContext context) => Bounce(
         onTap: onTap,
+        selected: chosen,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 54),
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: Row(children: [
               if (leading != null) ...[leading!, const SizedBox(width: 12)],
-              Expanded(child: Text(label, maxLines: 4, overflow: TextOverflow.ellipsis, style: ts(15, w: FontWeight.w500, color: color, h: 1.35))),
+              Expanded(child: Text(label, maxLines: 4, overflow: TextOverflow.ellipsis, style: ts(15, w: FontWeight.w500, color: chosen == true ? C.gold : color, h: 1.35))),
               if (value.isNotEmpty) ...[const SizedBox(width: 12), ConstrainedBox(constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.42), child: Text(value, textAlign: TextAlign.right, style: ts(14, color: C.muted)))],
-              if (onTap != null) ...[const SizedBox(width: 6), Icon(icon ?? Icons.chevron_right_rounded, size: icon == null ? 21 : 17, color: C.muted)],
+              if (chosen == true) const Icon(Icons.check_rounded, size: 21, color: C.gold),
+              if (onTap != null && chosen == null) ...[const SizedBox(width: 6), Icon(icon ?? Icons.chevron_right_rounded, size: icon == null ? 21 : 17, color: C.muted)],
             ]),
           ),
         ),

@@ -284,7 +284,10 @@ class ChipPill extends StatelessWidget {
   final String label;
   final bool selected;
   final VoidCallback onTap;
-  const ChipPill(this.label, this.selected, this.onTap, {super.key});
+
+  /// Shows that this opens a list to pick from.
+  final bool opens;
+  const ChipPill(this.label, this.selected, this.onTap, {super.key, this.opens = false});
   @override
   Widget build(BuildContext context) => Bounce(
         onTap: onTap,
@@ -295,7 +298,10 @@ class ChipPill extends StatelessWidget {
           constraints: const BoxConstraints(minHeight: 44),
           padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 8),
           decoration: BoxDecoration(color: selected ? C.ink : const Color(0x1FFFFFFF), borderRadius: BorderRadius.circular(100)),
-          child: Align(widthFactor: 1, heightFactor: 1, child: Text(label, style: ts(14, color: selected ? C.onGold : C.ink, w: FontWeight.w600))),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Text(label, style: ts(14, color: selected ? C.onGold : C.ink, w: FontWeight.w600)),
+            if (opens) Padding(padding: const EdgeInsets.only(left: 3), child: Icon(Icons.expand_more_rounded, size: 18, color: selected ? C.onGold : C.ink2)),
+          ]),
         ),
       );
 }

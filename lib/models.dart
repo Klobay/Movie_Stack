@@ -20,7 +20,7 @@ enum MediaType {
 enum DiscoverFilter {
   all('All'),
   movies('Movies'),
-  tv('TV Shows'),
+  tv('TV shows'),
   horror('Horror');
 
   final String label;
@@ -243,6 +243,7 @@ Episode? nextEpisode(Media m, Set<Episode> seen) {
 
 enum SortBy {
   newest('Newest added'),
+  watched('Last watched'),
   rating('My rating'),
   year('Release year'),
   title('A to Z'),
@@ -262,7 +263,8 @@ class LibraryQuery {
   final SortBy sort;
   const LibraryQuery({this.text = '', this.status, this.type, this.genre, this.horror = false, this.sort = SortBy.newest});
 
-  bool get filtered => type != null || genre != null || horror || sort != SortBy.newest;
+  /// True when this shows anything other than the whole library, newest first.
+  bool get active => text.trim().isNotEmpty || status != null || type != null || genre != null || horror || sort != SortBy.newest;
 
   LibraryQuery copyWith({String? text, WatchStatus? Function()? status, MediaType? Function()? type, String? Function()? genre, bool? horror, SortBy? sort}) => LibraryQuery(
         text: text ?? this.text,
@@ -281,7 +283,9 @@ class LibraryQuery {
         (q.isEmpty || m.title.toLowerCase().contains(q) || m.genres.any((g) => g.toLowerCase().contains(q)));
   }
 
-  List<Media> apply(List<Media> all) {
+  /// [watched] is the order for [SortBy.watched], latest first.
+  List<Media> apply(List<Media> all, {List<Media> watched = const []}) {
+    final turn = {if (sort == SortBy.watched) for (final (i, m) in watched.indexed) m.key: i};
     final out = [
       for (final m in all)
         if ((status == null || m.status == status) && matches(m)) m
@@ -296,6 +300,7 @@ class LibraryQuery {
     int byAdded(Media a, Media b) => (b.addedAt ?? '').compareTo(a.addedAt ?? '');
     int byChoice(Media a, Media b) => switch (sort) {
           SortBy.newest => 0,
+          SortBy.watched => (turn[a.key] ?? turn.length).compareTo(turn[b.key] ?? turn.length),
           SortBy.rating => (b.rating ?? -1).compareTo(a.rating ?? -1),
           SortBy.year => (b.releaseDate ?? '').compareTo(a.releaseDate ?? ''),
           SortBy.title => a.title.toLowerCase().compareTo(b.title.toLowerCase()),

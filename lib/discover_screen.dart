@@ -172,19 +172,12 @@ class _DiscoverState extends State<DiscoverScreen> {
               ),
             ),
             SliverToBoxAdapter(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.fromLTRB(20, 12, 12, 18),
-                child: Row(children: [
-                  for (final f in DiscoverFilter.values)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: ChipPill(f.label, filter == f, () {
-                        filter = f;
-                        _restart();
-                      }),
-                    ),
-                ]),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 18),
+                child: Segmented<DiscoverFilter>([for (final f in DiscoverFilter.values) (f, f.label, null)], filter, (f) {
+                  filter = f;
+                  _restart();
+                }),
               ),
             ),
             if (err != null && res.isEmpty)

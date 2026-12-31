@@ -184,7 +184,7 @@ class _ProfileState extends State<ProfileScreen> {
                   }, color: C.danger),
                 ]),
                 const SizedBox(height: 18),
-                Text('MovieStack 2.1.0', textAlign: TextAlign.center, style: ts(12.5, color: C.muted)),
+                Text('MovieStack 2.1.1', textAlign: TextAlign.center, style: ts(12.5, color: C.muted)),
               ]),
             ),
           ],

@@ -12,6 +12,7 @@ void main() {
     expect(const LibraryQuery(horror: true).apply(list), [a]);
     expect(const LibraryQuery(status: WatchStatus.wishlist, horror: true).apply(list), isEmpty);
     expect(const LibraryQuery(type: MediaType.tv).apply(list), [b]);
+    expect(const LibraryQuery(sort: SortBy.watched).apply(const [a, b, c], watched: const [c, a]), [c, a, b]);
     expect(const LibraryQuery(genre: 'Drama').apply(const [a, c]), [c]);
     expect(const LibraryQuery(text: ' DRA ').apply(const [a, c]), [c]);
   });
@@ -144,7 +145,7 @@ void main() {
   });
 
   test('discover filters expose labels', () {
-    expect(DiscoverFilter.values.map((f) => f.label), ['All', 'Movies', 'TV Shows', 'Horror']);
+    expect(DiscoverFilter.values.map((f) => f.label), ['All', 'Movies', 'TV shows', 'Horror']);
   });
 
   test('TV horror is detected from TMDB keywords', () {
