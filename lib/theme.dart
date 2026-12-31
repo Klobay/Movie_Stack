@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 class C {
   static const bg = Color(0xFF0E0C0D);
   static const card = Color(0xFF1A1617);
+  static const sheet = Color(0xFF1C1819);
   static const line = Color(0xFF392F31);
   static const ink = Color(0xFFF7F2EA);
   static const ink2 = Color(0xFFDDD3C7);
@@ -53,7 +54,8 @@ const overlayStyle = SystemUiOverlayStyle(
   statusBarColor: Colors.transparent,
   statusBarIconBrightness: Brightness.light,
   statusBarBrightness: Brightness.dark,
-  systemNavigationBarColor: C.bg,
+  systemNavigationBarColor: Colors.transparent,
+  systemNavigationBarContrastEnforced: false,
   systemNavigationBarIconBrightness: Brightness.light,
   systemNavigationBarDividerColor: Colors.transparent,
 );

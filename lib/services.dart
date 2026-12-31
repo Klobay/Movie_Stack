@@ -1,13 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'env_local.dart';
 import 'models.dart';
+import 'store.dart';
 
-/// Supplied with --dart-define-from-file=env.json or lib/env_local.dart (see README).
+/// Supplied with --dart-define-from-file=env.json, falling back to lib/env_local.dart (see README).
 class Env {
   static const supabaseUrl = String.fromEnvironment('SUPABASE_URL', defaultValue: LocalEnv.supabaseUrl);
   static const supabaseKey = String.fromEnvironment('SUPABASE_PUBLISHABLE_KEY', defaultValue: LocalEnv.supabaseKey);
@@ -18,8 +18,26 @@ class Env {
 
 SupabaseClient get sb => Supabase.instance.client;
 
+class _BadKey implements Exception {
+  const _BadKey();
+}
+
 class _Retry implements Exception {
   const _Retry();
+}
+
+class NotOnTmdb implements Exception {
+  const NotOnTmdb();
+  @override
+  String toString() => 'Not found on TMDB.';
+}
+
+class TitleDetail {
+  final Media media;
+
+  /// Country code to legal places to watch.
+  final Map<String, List<WatchOption>> watch;
+  const TitleDetail(this.media, this.watch);
 }
 
 class Tmdb {
@@ -28,11 +46,10 @@ class Tmdb {
   static bool _viaProxy = false;
 
   static Future<Map<String, dynamic>> _direct(String path, Map<String, String> q) async {
-    if (Env.tmdbKey.isEmpty || Env.tmdbKey.contains('YOUR_')) throw 'TMDB key missing. Put it in lib/env_local.dart (see README).';
     final uri = Uri.https(_hosts[_host], '/3/$path', {...q, 'api_key': Env.tmdbKey, 'language': 'en-US'});
     final r = await http.get(uri).timeout(const Duration(seconds: 8));
-    if (r.statusCode == 401) throw 'TMDB rejected the API key (401). Check TMDB_API_KEY.';
-    if (r.statusCode == 404) throw 'Not found on TMDB.';
+    if (r.statusCode == 401) throw const _BadKey();
+    if (r.statusCode == 404) throw const NotOnTmdb();
     if (r.statusCode != 200) throw const _Retry();
     return jsonDecode(r.body) as Map<String, dynamic>;
   }
@@ -40,10 +57,13 @@ class Tmdb {
   static bool _unreachable(Object e) => e is SocketException || e is TimeoutException || e is HandshakeException || e is http.ClientException || e is _Retry;
 
   static Future<Map<String, dynamic>> _get(String path, [Map<String, String> q = const {}]) async {
-    if (!_viaProxy) {
+    // Without a working key in the app, Supabase makes the request with the key stored there.
+    if (!_viaProxy && Env.tmdbKey.isNotEmpty) {
       for (var attempt = 0; attempt < _hosts.length; attempt++) {
         try {
           return await _direct(path, q);
+        } on _BadKey {
+          break;
         } catch (e) {
           if (!_unreachable(e)) rethrow;
           _host = (_host + 1) % _hosts.length;
@@ -57,7 +77,8 @@ class Tmdb {
     } on PostgrestException catch (e) {
       if (e.code == 'PGRST202' || e.code == '42883') {
         _viaProxy = false;
-        throw 'TMDB is unreachable from this network. Run supabase/tmdb_proxy.sql once in the Supabase SQL editor to route requests through Supabase.';
+        if (Env.tmdbKey.isEmpty) throw 'TMDB key missing. Put it in env.json (see README).';
+        throw 'Can’t reach TMDB. To fix it for good, run supabase/tmdb_proxy.sql in the Supabase SQL editor.';
       }
       throw e.message;
     }
@@ -74,17 +95,18 @@ class Tmdb {
     return out;
   }
 
-  static Future<List<Media>> discover(String term, [DiscoverFilter filter = DiscoverFilter.all]) async {
+  static Future<List<Media>> discover(String term, [DiscoverFilter filter = DiscoverFilter.all, int page = 1]) async {
     final t = term.trim();
+    final p = {'page': '$page'};
     if (t.isEmpty) {
       return switch (filter) {
-        DiscoverFilter.all => _parse(await _get('trending/all/week'), null),
-        DiscoverFilter.movies => _parse(await _get('trending/movie/week'), MediaType.movie),
-        DiscoverFilter.tv => _parse(await _get('trending/tv/week'), MediaType.tv),
-        DiscoverFilter.horror => _parse(await _get('discover/movie', {'with_genres': '$horrorGenreId', 'sort_by': 'popularity.desc', 'include_adult': 'false'}), MediaType.movie),
+        DiscoverFilter.all => _parse(await _get('trending/all/week', p), null),
+        DiscoverFilter.movies => _parse(await _get('trending/movie/week', p), MediaType.movie),
+        DiscoverFilter.tv => _parse(await _get('trending/tv/week', p), MediaType.tv),
+        DiscoverFilter.horror => _parse(await _get('discover/movie', {'with_genres': '$horrorGenreId', 'sort_by': 'popularity.desc', 'include_adult': 'false', ...p}), MediaType.movie),
       };
     }
-    final q = {'query': t, 'include_adult': 'false'};
+    final q = {'query': t, 'include_adult': 'false', ...p};
     return switch (filter) {
       DiscoverFilter.all => _parse(await _get('search/multi', q), null),
       DiscoverFilter.movies => _parse(await _get('search/movie', q), MediaType.movie),
@@ -93,60 +115,16 @@ class Tmdb {
     };
   }
 
-  static Future<Media> detail(MediaType type, int id) async => Media.fromTmdb(await _get('${type.key}/$id', {'append_to_response': 'keywords'}), type);
+  static Future<TitleDetail> detail(MediaType type, int id) async {
+    final j = await _get('${type.key}/$id', {'append_to_response': 'keywords,watch/providers'});
+    final m = Media.fromTmdb(j, type);
+    return TitleDetail(m, parseWatchOptions(j['watch/providers'], m.title));
+  }
 }
-
-class CollectionStore extends ChangeNotifier {
-  List<Media> items = [];
-  bool loading = false; String? error;
-
-  Media? byId(MediaType type, int id) => items.where((m) => m.tmdbId == id && m.type == type).firstOrNull;
-
-  Future<void> load() async {
-    loading = true; error = null; notifyListeners();
-    try {
-      final rows = await sb.from('user_titles').select().order('added_at', ascending: false);
-      items = rows.map<Media>((r) => Media.fromRow(r)).toList();
-    } catch (e) {
-      error = friendly(e);
-    }
-    loading = false; notifyListeners();
-    backfillHorror();
-  }
-
-  final _checked = <String>{};
-
-  Future<void> backfillHorror() async {
-    for (final m in List<Media>.from(items)) {
-      if (m.horror || m.type != MediaType.tv || !_checked.add('${m.type.key}-${m.tmdbId}')) continue;
-      try {
-        final d = await Tmdb.detail(m.type, m.tmdbId);
-        if (!d.horror) continue;
-        await sb.from('user_titles').update({'is_horror': true}).eq('id', m.entryId!);
-        items = [for (final x in items) x.entryId == m.entryId ? x.copyWith(horror: true) : x];
-        notifyListeners();
-      } catch (_) {}
-    }
-  }
-
-  Future<void> save(Media m) async {
-    await sb.from('user_titles').upsert(m.toRow(sb.auth.currentUser!.id), onConflict: 'user_id,tmdb_id,media_type');
-    await load();
-  }
-
-  Future<void> remove(Media m) async {
-    await sb.from('user_titles').delete().eq('id', m.entryId!);
-    await load();
-  }
-
-  void clear() => items = []; // no notify: called while building the logged-out gate
-}
-
-final store = CollectionStore();
 
 String friendly(Object e) {
+  if (e is AuthRetryableFetchException || e is SocketException || e is http.ClientException) return 'No connection. Check your network and try again.';
   if (e is AuthException) return e.message;
-  if (e is SocketException) return 'No connection. Check your network and try again.';
   if (e is TimeoutException) return 'The server is taking too long to respond. Please try again.';
   if (e is PostgrestException) return e.message;
   return e.toString();
@@ -155,7 +133,12 @@ String friendly(Object e) {
 class ProfileRepo {
   static Future<Map<String, dynamic>> get() async {
     final u = sb.auth.currentUser!;
-    final row = await sb.from('profiles').select().eq('id', u.id).maybeSingle();
+    Map<String, dynamic>? row;
+    try {
+      row = await sb.from('profiles').select().eq('id', u.id).maybeSingle().timeout(const Duration(seconds: 10));
+    } catch (_) {
+      // Offline: the name from sign-up will do.
+    }
     return {'nickname': row?['nickname'] ?? u.userMetadata?['nickname'] ?? u.userMetadata?['name'] ?? u.email!.split('@').first,
       'avatar_url': row?['avatar_url'], 'email': u.email};
   }
@@ -174,6 +157,7 @@ class ProfileRepo {
 
   static Future<void> deleteAccount() async {
     await sb.rpc('delete_my_account');
+    await store.forgetPhoneCopy();
     try { await sb.auth.signOut(); } catch (_) {}
   }
 }

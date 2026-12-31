@@ -1,14 +1,17 @@
 import 'dart:math' as math;
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
-import 'models.dart';
+import 'motion.dart';
 import 'theme.dart';
 
 class Bounce extends StatefulWidget {
-  final VoidCallback? onTap;
+  final VoidCallback? onTap, onLongPress;
+
+  /// Read out by screen readers in place of what is inside.
+  final String? label;
+  final bool? selected;
   final Widget child;
-  const Bounce({super.key, this.onTap, required this.child});
+  const Bounce({super.key, this.onTap, this.onLongPress, this.label, this.selected, required this.child});
   @override
   State<Bounce> createState() => _BounceState();
 }
@@ -20,13 +23,23 @@ class _BounceState extends State<Bounce> {
   }
 
   @override
-  Widget build(BuildContext context) => GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTapDown: widget.onTap == null ? null : (_) => _set(true),
-        onTapUp: (_) => _set(false),
-        onTapCancel: () => _set(false),
-        onTap: widget.onTap,
-        child: AnimatedScale(scale: down ? 0.96 : 1, duration: const Duration(milliseconds: 110), curve: Curves.easeOut, child: widget.child),
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        enabled: widget.onTap != null,
+        selected: widget.selected,
+        label: widget.label,
+        excludeSemantics: widget.label != null,
+        onTap: widget.label == null ? null : widget.onTap,
+        onLongPress: widget.label == null ? null : widget.onLongPress,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: widget.onTap == null ? null : (_) => _set(true),
+          onTapUp: (_) => _set(false),
+          onTapCancel: () => _set(false),
+          onTap: widget.onTap,
+          onLongPress: widget.onLongPress,
+          child: AnimatedScale(scale: down ? 0.95 : 1, duration: const Duration(milliseconds: 140), curve: Curves.easeOut, child: widget.child),
+        ),
       );
 }
 
@@ -67,52 +80,30 @@ class _EntranceState extends State<Entrance> with SingleTickerProviderStateMixin
       );
 }
 
-class Ambient extends StatefulWidget {
-  final bool top;
+/// The still gold and crimson glow behind the login screens.
+class Ambient extends StatelessWidget {
   final Widget child;
-  const Ambient({super.key, this.top = false, required this.child});
+  const Ambient({super.key, required this.child});
   @override
-  State<Ambient> createState() => _AmbientState();
-}
-
-class _AmbientState extends State<Ambient> with SingleTickerProviderStateMixin {
-  late final AnimationController c = AnimationController(vsync: this, duration: const Duration(seconds: 9))..repeat(reverse: true);
-  @override
-  void dispose() {
-    c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-        animation: c,
-        child: RepaintBoundary(child: widget.child),
-        builder: (_, child) => CustomPaint(painter: _GlowPainter(c.value, widget.top), child: child),
-      );
+  Widget build(BuildContext context) => CustomPaint(painter: const _GlowPainter(), child: RepaintBoundary(child: child));
 }
 
 class _GlowPainter extends CustomPainter {
-  final double t;
-  final bool top;
-  _GlowPainter(this.t, this.top);
-
-  void glow(Canvas canvas, Size s, Offset center, double radius, Color color) {
-    final paint = Paint()
-      ..shader = RadialGradient(colors: [color, color.withValues(alpha: 0)]).createShader(Rect.fromCircle(center: center, radius: radius));
-    canvas.drawRect(Offset.zero & s, paint);
-  }
+  const _GlowPainter();
 
   @override
   void paint(Canvas canvas, Size s) {
-    canvas.drawRect(Offset.zero & s, Paint()..color = C.bg);
-    final w = s.width, h = s.height;
-    glow(canvas, s, Offset(w * ((top ? 0.35 : 0.36) + 0.03 * t), h * ((top ? 0.17 : 0.365) + 0.015 * t)), w * 0.52, C.gold.withValues(alpha: 0.10));
-    glow(canvas, s, Offset(w * (0.8 - 0.03 * t), h * ((top ? 0.36 : 0.55) - 0.015 * t)), w * 0.5, C.crimson.withValues(alpha: 0.085));
-    glow(canvas, s, Offset(w * 0.5, h * 1.01), w * 0.7, C.gold.withValues(alpha: 0.05));
+    final all = Offset.zero & s, w = s.width, h = s.height;
+    canvas.drawRect(all, Paint()..color = C.bg);
+    void glow(Offset center, double radius, Color color) =>
+        canvas.drawRect(all, Paint()..shader = RadialGradient(colors: [color, color.withValues(alpha: 0)]).createShader(Rect.fromCircle(center: center, radius: radius)));
+    glow(Offset(w * 0.375, h * 0.37), w * 0.52, C.gold.withValues(alpha: 0.10));
+    glow(Offset(w * 0.785, h * 0.54), w * 0.5, C.crimson.withValues(alpha: 0.085));
+    glow(Offset(w * 0.5, h * 1.01), w * 0.7, C.gold.withValues(alpha: 0.05));
   }
 
   @override
-  bool shouldRepaint(_GlowPainter o) => o.t != t || o.top != top;
+  bool shouldRepaint(_GlowPainter o) => false;
 }
 
 class StackMark extends StatelessWidget {
@@ -155,11 +146,11 @@ class BrandBar extends StatelessWidget {
   final double height;
   const BrandBar({super.key, this.height = 64});
   @override
-  Widget build(BuildContext context) => SizedBox(
-        height: height,
+  Widget build(BuildContext context) => ConstrainedBox(
+        constraints: BoxConstraints(minHeight: height),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 28),
-          child: Row(children: [const StackMark(), const SizedBox(width: 10), Text('MovieStack', style: ts(19, ls: -0.6))]),
+          child: Row(children: [const StackMark(), const SizedBox(width: 10), Flexible(child: Text('MovieStack', maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(19, ls: -0.6)))]),
         ),
       );
 }
@@ -168,7 +159,7 @@ class ScreenTitle extends StatelessWidget {
   final String text;
   const ScreenTitle(this.text, {super.key});
   @override
-  Widget build(BuildContext context) => SizedBox(height: 44, child: Align(alignment: Alignment.centerLeft, child: Text(text, maxLines: 1, style: ts(34, ls: -1.4))));
+  Widget build(BuildContext context) => Text(text, style: ts(32, w: FontWeight.w700, ls: -1, h: 1.2));
 }
 
 class SectionLabel extends StatelessWidget {
@@ -194,13 +185,14 @@ class PrimaryButton extends StatelessWidget {
         onTap: busy ? null : onTap,
         child: Container(
           width: double.infinity,
-          height: height,
+          constraints: BoxConstraints(minHeight: height),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(18)),
           child: Stack(alignment: Alignment.center, children: [
             if (busy)
               const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: C.onGold))
             else
-              Text(label, style: ts(fontSize, color: C.onGold, w: weight)),
+              Text(label, textAlign: TextAlign.center, style: ts(fontSize, color: C.onGold, w: weight)),
             if (trailing != null && !busy) Positioned(right: 21, child: Icon(trailing, size: 19, color: C.onGold)),
           ]),
         ),
@@ -236,12 +228,13 @@ class OutlineBtn extends StatelessWidget {
           opacity: onTap == null ? 0.5 : 1,
           child: Container(
             width: double.infinity,
-            height: height,
+            constraints: BoxConstraints(minHeight: height),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             decoration: BoxDecoration(color: background, borderRadius: BorderRadius.circular(radius), border: Border.all(color: border)),
             child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
               if (leading != null) ...[leading!, const SizedBox(width: 12)],
               if (icon != null) ...[Icon(icon, size: iconSize, color: color), const SizedBox(width: 8)],
-              Text(label, style: ts(fontSize, color: color, w: weight)),
+              Flexible(child: Text(label, textAlign: TextAlign.center, style: ts(fontSize, color: color, w: weight))),
             ]),
           ),
         ),
@@ -283,8 +276,8 @@ class _FormBoxState extends State<FormBox> {
         const SizedBox(height: 10),
         AnimatedContainer(
           duration: const Duration(milliseconds: 180),
-          height: 56,
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+          constraints: const BoxConstraints(minHeight: 56),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           alignment: Alignment.centerLeft,
           decoration: BoxDecoration(color: C.card, borderRadius: BorderRadius.circular(14), border: Border.all(color: focused ? C.gold : C.line)),
           child: TextField(
@@ -307,7 +300,8 @@ class SearchBox extends StatefulWidget {
   final TextEditingController controller;
   final String hint;
   final ValueChanged<String>? onChanged, onSubmitted;
-  const SearchBox(this.controller, this.hint, {super.key, this.onChanged, this.onSubmitted});
+  final bool autofocus;
+  const SearchBox(this.controller, this.hint, {super.key, this.onChanged, this.onSubmitted, this.autofocus = false});
   @override
   State<SearchBox> createState() => _SearchBoxState();
 }
@@ -336,11 +330,11 @@ class _SearchBoxState extends State<SearchBox> {
   @override
   Widget build(BuildContext context) => AnimatedContainer(
         duration: const Duration(milliseconds: 180),
-        height: 48,
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        decoration: BoxDecoration(color: C.card, borderRadius: BorderRadius.circular(14), border: Border.all(color: focused ? C.gold : C.line)),
+        constraints: const BoxConstraints(minHeight: 50),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        decoration: BoxDecoration(color: const Color(0x24FFFFFF), borderRadius: BorderRadius.circular(25), border: Border.all(color: focused ? C.gold : const Color(0x1FFFFFFF))),
         child: Row(children: [
-          const Icon(Icons.search, size: 18, color: C.muted),
+          const Icon(Icons.search_rounded, size: 21, color: C.ink2),
           const SizedBox(width: 10),
           Expanded(
             child: TextField(
@@ -350,8 +344,9 @@ class _SearchBoxState extends State<SearchBox> {
               onChanged: widget.onChanged,
               onSubmitted: widget.onSubmitted,
               cursorColor: C.gold,
-              style: ts(14),
-              decoration: InputDecoration.collapsed(hintText: widget.hint, hintStyle: ts(14, color: C.muted)),
+              autofocus: widget.autofocus,
+              style: ts(16),
+              decoration: InputDecoration.collapsed(hintText: widget.hint, hintStyle: ts(16, color: C.ink2)),
             ),
           ),
           if (widget.controller.text.isNotEmpty)
@@ -361,7 +356,7 @@ class _SearchBoxState extends State<SearchBox> {
                 widget.controller.clear();
                 widget.onChanged?.call('');
               },
-              child: const Padding(padding: EdgeInsets.all(4), child: Icon(Icons.close, size: 18, color: C.muted)),
+              child: const SizedBox.square(dimension: 42, child: Icon(Icons.close_rounded, size: 20, color: C.ink2, semanticLabel: 'Clear search')),
             ),
         ]),
       );
@@ -375,50 +370,21 @@ class ChipPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Bounce(
         onTap: onTap,
+        selected: selected,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          height: 32,
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(color: selected ? C.gold : C.card, borderRadius: BorderRadius.circular(100), border: Border.all(color: selected ? C.gold : C.line)),
-          child: Text(label, style: ts(12, color: selected ? C.onGold : C.ink2, w: FontWeight.w600)),
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+          constraints: const BoxConstraints(minHeight: 44),
+          padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 8),
+          decoration: BoxDecoration(color: selected ? C.ink : const Color(0x1FFFFFFF), borderRadius: BorderRadius.circular(100)),
+          child: Align(widthFactor: 1, heightFactor: 1, child: Text(label, style: ts(14, color: selected ? C.onGold : C.ink, w: FontWeight.w600))),
         ),
       );
 }
 
-class StatusTag extends StatelessWidget {
-  final WatchStatus s;
-  const StatusTag(this.s, {super.key});
-  @override
-  Widget build(BuildContext context) {
-    final active = s == WatchStatus.watching;
-    final icon = switch (s) {
-      WatchStatus.watching => Icons.play_arrow_outlined,
-      WatchStatus.watched => Icons.check,
-      WatchStatus.wishlist => Icons.bookmark_border,
-    };
-    final label = switch (s) {
-      WatchStatus.watching => 'Watching',
-      WatchStatus.watched => 'Watched',
-      WatchStatus.wishlist => 'Wishlist',
-    };
-    final color = active ? C.gold : C.ink2;
-    return Container(
-      height: 20,
-      padding: const EdgeInsets.symmetric(horizontal: 7),
-      decoration: BoxDecoration(color: active ? C.goldDeep : C.card, borderRadius: BorderRadius.circular(6)),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(icon, size: 10, color: color),
-        const SizedBox(width: 4),
-        Text(label, style: ts(10, color: color, w: FontWeight.w600)),
-      ]),
-    );
-  }
-}
-
 String sized(String url, int px) {
   if (!url.contains('image.tmdb.org/t/p/w500')) return url;
-  final w = px <= 200 ? 'w185' : (px <= 420 ? 'w342' : 'w500');
+  final w = px <= 200 ? 'w185' : (px <= 420 ? 'w342' : (px <= 600 ? 'w500' : 'w780'));
   return url.replaceFirst('/t/p/w500', '/t/p/$w');
 }
 
@@ -426,7 +392,8 @@ class Cover extends StatelessWidget {
   final String? url;
   final double radius;
   final int px;
-  const Cover(this.url, {super.key, this.radius = 12, this.px = 420});
+  final Alignment alignment;
+  const Cover(this.url, {super.key, this.radius = 14, this.px = 342, this.alignment = const Alignment(0, -0.5)});
   @override
   Widget build(BuildContext context) {
     const placeholder = ColoredBox(color: C.card, child: Center(child: Icon(Icons.movie_outlined, color: C.muted, size: 30)));
@@ -434,39 +401,21 @@ class Cover extends StatelessWidget {
       borderRadius: BorderRadius.circular(radius),
       child: url == null || url!.isEmpty
           ? placeholder
-          : CachedNetworkImage(
-              imageUrl: sized(url!, px),
+          : Image(
+              image: posterProvider(url!, px),
               fit: BoxFit.cover,
-              memCacheWidth: px,
-              fadeInDuration: const Duration(milliseconds: 350),
-              placeholder: (_, __) => placeholder,
-              errorWidget: (_, __, ___) => placeholder),
+              alignment: alignment,
+              gaplessPlayback: true,
+              excludeFromSemantics: true,
+              errorBuilder: (_, __, ___) => placeholder,
+              frameBuilder: (_, child, frame, sync) => sync
+                  ? child
+                  : Stack(fit: StackFit.expand, children: [
+                      const ColoredBox(color: C.card),
+                      AnimatedOpacity(opacity: frame == null ? 0 : 1, duration: const Duration(milliseconds: 300), child: SizedBox.expand(child: child)),
+                    ])),
     );
   }
-}
-
-class PosterTile extends StatelessWidget {
-  final String? posterUrl;
-  final VoidCallback onTap;
-  final double gap;
-  final List<Widget> details;
-  const PosterTile({super.key, required this.posterUrl, required this.onTap, this.gap = 6, required this.details});
-  @override
-  Widget build(BuildContext context) => Bounce(
-        onTap: onTap,
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          AspectRatio(aspectRatio: 2 / 3, child: Cover(posterUrl)),
-          const SizedBox(height: 8),
-          for (var i = 0; i < details.length; i++) ...[if (i > 0) SizedBox(height: gap), details[i]],
-        ]),
-      );
-}
-
-class TileTitle extends StatelessWidget {
-  final String text;
-  const TileTitle(this.text, {super.key});
-  @override
-  Widget build(BuildContext context) => Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(15, w: FontWeight.w600, ls: -0.3, h: 20 / 15));
 }
 
 class Shimmer extends StatefulWidget {
@@ -500,167 +449,41 @@ class _ShimmerState extends State<Shimmer> with SingleTickerProviderStateMixin {
           height: widget.height,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(widget.radius),
-            gradient: LinearGradient(colors: const [C.card, Color(0xFF283029), C.card], stops: const [0.25, 0.5, 0.75], transform: _SlideGradient(-1 + 2 * c.value)),
+            gradient: LinearGradient(colors: const [C.card, Color(0xFF2B2526), C.card], stops: const [0.25, 0.5, 0.75], transform: _SlideGradient(-1 + 2 * c.value)),
           ),
         ),
       );
 }
 
+/// Grey posters shown while the real ones load.
 class SkeletonGrid extends StatelessWidget {
-  final int rows;
-  const SkeletonGrid({super.key, this.rows = 2});
+  const SkeletonGrid({super.key});
   @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 28),
-        child: Column(children: [
-          for (var r = 0; r < rows; r++)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 16),
-              child: Row(children: [
-                for (var k = 0; k < 2; k++) ...[
-                  if (k == 1) const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      const AspectRatio(aspectRatio: 2 / 3, child: Shimmer()),
-                      const SizedBox(height: 8),
-                      const Shimmer(width: 96, height: 14, radius: 5),
-                      const SizedBox(height: 6),
-                      const Shimmer(width: 60, height: 12, radius: 5),
-                    ]),
-                  ),
-                ],
-              ]),
-            ),
-        ]),
+  Widget build(BuildContext context) => SliverPadding(
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        sliver: SliverGrid.count(crossAxisCount: 3, crossAxisSpacing: 10, mainAxisSpacing: 10, childAspectRatio: 2 / 3, children: [for (var i = 0; i < 12; i++) const Shimmer(radius: 14)]),
       );
 }
 
-class EmptyState extends StatefulWidget {
+class EmptyState extends StatelessWidget {
   final IconData icon;
   final String title, detail;
   final Widget? action;
   const EmptyState(this.icon, this.title, this.detail, {super.key, this.action});
   @override
-  State<EmptyState> createState() => _EmptyStateState();
-}
-
-class _EmptyStateState extends State<EmptyState> with SingleTickerProviderStateMixin {
-  late final AnimationController c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1800))..repeat(reverse: true);
-  @override
-  void dispose() {
-    c.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) => Entrance(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 36, vertical: 36),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            ScaleTransition(
-              scale: Tween(begin: 1.0, end: 1.08).animate(CurvedAnimation(parent: c, curve: Curves.easeInOut)),
-              child: Container(
-                width: 72,
-                height: 72,
-                decoration: const BoxDecoration(color: C.goldDeep, shape: BoxShape.circle),
-                child: Icon(widget.icon, size: 32, color: C.gold),
-              ),
-            ),
+            Container(width: 72, height: 72, decoration: const BoxDecoration(color: C.goldDeep, shape: BoxShape.circle), child: Icon(icon, size: 32, color: C.gold)),
             const SizedBox(height: 16),
-            Text(widget.title, textAlign: TextAlign.center, style: ts(20, w: FontWeight.w600)),
+            Text(title, textAlign: TextAlign.center, style: ts(20, w: FontWeight.w600)),
             const SizedBox(height: 12),
-            Text(widget.detail, textAlign: TextAlign.center, style: ts(14, color: C.muted, h: 22 / 14)),
-            if (widget.action != null) ...[const SizedBox(height: 20), widget.action!],
+            Text(detail, textAlign: TextAlign.center, style: ts(14, color: C.muted, h: 22 / 14)),
+            if (action != null) ...[const SizedBox(height: 20), action!],
           ]),
         ),
       );
-}
-
-enum NavKind { library, discover, profile }
-
-class BottomNav extends StatelessWidget {
-  final int index;
-  final ValueChanged<int> onSelect;
-  const BottomNav(this.index, this.onSelect, {super.key});
-  @override
-  Widget build(BuildContext context) {
-    const items = [(NavKind.library, 'Library'), (NavKind.discover, 'Discover'), (NavKind.profile, 'Profile')];
-    return Container(
-      decoration: const BoxDecoration(color: C.bg, border: Border(top: BorderSide(color: C.line))),
-      child: SafeArea(
-        top: false,
-        child: SizedBox(
-          height: 64,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(28, 8, 28, 0),
-            child: Row(children: [
-              for (var i = 0; i < items.length; i++)
-                Expanded(
-                  child: Bounce(
-                    onTap: () => onSelect(i),
-                    child: TweenAnimationBuilder<Color?>(
-                      tween: ColorTween(end: index == i ? C.gold : C.muted),
-                      duration: const Duration(milliseconds: 220),
-                      builder: (_, tint, __) => Column(children: [
-                        AnimatedContainer(
-                          duration: const Duration(milliseconds: 220),
-                          width: 52,
-                          height: 28,
-                          decoration: BoxDecoration(color: index == i ? C.goldDeep : Colors.transparent, borderRadius: BorderRadius.circular(100)),
-                          child: Center(child: CustomPaint(size: const Size(21, 21), painter: NavGlyph(items[i].$1, tint ?? C.muted))),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(items[i].$2, style: ts(11, color: tint ?? C.muted, w: index == i ? FontWeight.w600 : FontWeight.w500)),
-                      ]),
-                    ),
-                  ),
-                ),
-            ]),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class NavGlyph extends CustomPainter {
-  final NavKind kind;
-  final Color color;
-  NavGlyph(this.kind, this.color);
-
-  @override
-  void paint(Canvas canvas, Size s) {
-    final k = s.width / 24;
-    final p = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2 * k
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-    Offset o(double x, double y) => Offset(x * k, y * k);
-    switch (kind) {
-      case NavKind.library:
-        canvas.drawLine(o(16, 6), o(20, 20), p);
-        canvas.drawLine(o(12, 6), o(12, 20), p);
-        canvas.drawLine(o(8, 8), o(8, 20), p);
-        canvas.drawLine(o(4, 4), o(4, 20), p);
-      case NavKind.discover:
-        canvas.drawCircle(o(12, 12), 10 * k, p);
-        final needle = Path()
-          ..moveTo(16.24 * k, 7.76 * k)
-          ..lineTo(14.12 * k, 14.12 * k)
-          ..lineTo(7.76 * k, 16.24 * k)
-          ..lineTo(9.88 * k, 9.88 * k)
-          ..close();
-        canvas.drawPath(needle, p);
-      case NavKind.profile:
-        canvas.drawCircle(o(12, 8), 5 * k, p);
-        canvas.drawArc(Rect.fromLTWH(4 * k, 13 * k, 16 * k, 16 * k), math.pi, math.pi, false, p);
-    }
-  }
-
-  @override
-  bool shouldRepaint(NavGlyph o) => o.kind != kind || o.color != color;
 }
 
 class GoogleMark extends StatelessWidget {
@@ -701,9 +524,14 @@ Route<T> slideRoute<T>(Widget page) => PageRouteBuilder<T>(
       },
     );
 
-void toast(BuildContext c, String m, {bool error = false}) => ScaffoldMessenger.of(c)
+void toast(BuildContext c, String m, {bool error = false, VoidCallback? undo}) => ScaffoldMessenger.of(c)
   ..hideCurrentSnackBar()
-  ..showSnackBar(SnackBar(content: Text(m, style: ts(14, color: error ? C.danger : C.ink))));
+  ..showSnackBar(SnackBar(
+    content: Text(m, style: ts(14, color: error ? C.danger : C.ink)),
+    duration: Duration(seconds: undo == null ? 3 : 5),
+    persist: false,
+    action: undo == null ? null : SnackBarAction(label: 'Undo', textColor: C.gold, onPressed: undo),
+  ));
 
 Future<bool> confirm(BuildContext c, String title, String body, String action, {bool danger = false}) async {
   final ok = await showDialog<bool>(

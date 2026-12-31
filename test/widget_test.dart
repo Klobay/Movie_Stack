@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moviestack/auth_screens.dart';
-import 'package:moviestack/models.dart';
 import 'package:moviestack/theme.dart';
 import 'package:moviestack/widgets.dart';
 
@@ -31,13 +30,6 @@ void main() {
     await tester.tap(find.text('Log in'));
     await tester.pump();
     expect(find.text('Enter a valid email'), findsOneWidget);
-  });
-
-  testWidgets('status tags use the movie wording', (tester) async {
-    await tester.pumpWidget(host(const Scaffold(body: Column(children: [StatusTag(WatchStatus.watched), StatusTag(WatchStatus.watching), StatusTag(WatchStatus.wishlist)]))));
-    expect(find.text('Watched'), findsOneWidget);
-    expect(find.text('Watching'), findsOneWidget);
-    expect(find.text('Wishlist'), findsOneWidget);
   });
 
   testWidgets('chip pill reports taps', (tester) async {

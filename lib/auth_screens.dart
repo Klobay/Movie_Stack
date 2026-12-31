@@ -61,7 +61,7 @@ class _WelcomeState extends State<WelcomeScreen> with SingleTickerProviderStateM
         child: AnimatedBuilder(
           animation: float,
           builder: (_, c) => Transform.translate(offset: Offset(0, (float.value * 2 - 1) * 5 * phase), child: c),
-          child: Transform.rotate(angle: deg * math.pi / 180, child: Center(child: child)),
+          child: Transform.rotate(angle: deg * math.pi / 180, child: Center(child: FittedBox(fit: BoxFit.scaleDown, child: child))),
         ),
       );
 
@@ -271,7 +271,7 @@ class OrGoogle extends StatelessWidget {
 Widget switchLink(String a, String b, VoidCallback f) => Padding(
       padding: const EdgeInsets.only(top: 8, bottom: 28),
       child: Center(
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
+        child: Wrap(alignment: WrapAlignment.center, children: [
           Text('$a ', style: ts(13, color: C.ink2, h: 20 / 13)),
           GestureDetector(onTap: f, behavior: HitTestBehavior.opaque, child: Text(b, style: ts(13, color: C.goldSoft, w: FontWeight.w600, h: 20 / 13))),
           Text('.', style: ts(13, color: C.ink2, h: 20 / 13)),
@@ -405,6 +405,48 @@ class _RecoveryState extends State<RecoveryScreen> with AuthHelpers {
         footer: Padding(
           padding: const EdgeInsets.only(top: 8, bottom: 28),
           child: Center(child: GestureDetector(onTap: () => Navigator.pop(c), behavior: HitTestBehavior.opaque, child: Text('Back to log in', style: ts(13, color: C.goldSoft, w: FontWeight.w600)))),
+        ),
+      );
+}
+
+/// Where the link in the recovery email ends up.
+class NewPasswordScreen extends StatefulWidget {
+  final VoidCallback onDone;
+  const NewPasswordScreen({super.key, required this.onDone});
+  @override
+  State<NewPasswordScreen> createState() => _NewPasswordState();
+}
+
+class _NewPasswordState extends State<NewPasswordScreen> with AuthHelpers {
+  final _p = TextEditingController(), _again = TextEditingController();
+  @override
+  void dispose() {
+    _p.dispose();
+    _again.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (busy || !check(validatePassword(_p.text) ?? (_p.text == _again.text ? null : 'The two passwords don’t match'))) return;
+    run(() async {
+      await sb.auth.updateUser(UserAttributes(password: _p.text));
+      widget.onDone();
+    }, ok: 'Password changed');
+  }
+
+  @override
+  Widget build(BuildContext c) => AuthScaffold(
+        'Choose a new password',
+        [
+          Entrance(index: 1, child: FormBox('New password', 'At least 8 characters', _p, obscure: true)),
+          const SizedBox(height: 22),
+          Entrance(index: 2, child: FormBox('Repeat it', 'Type it once more', _again, obscure: true, action: TextInputAction.done, onSubmitted: (_) => _submit())),
+          const SizedBox(height: 28),
+          Entrance(index: 3, child: PrimaryButton('Save password', color: C.goldSoft, busy: busy, onTap: _submit)),
+        ],
+        footer: Padding(
+          padding: const EdgeInsets.only(top: 8, bottom: 28),
+          child: Center(child: GestureDetector(onTap: widget.onDone, behavior: HitTestBehavior.opaque, child: Padding(padding: const EdgeInsets.all(10), child: Text('Keep my old one', style: ts(13, color: C.goldSoft, w: FontWeight.w600))))),
         ),
       );
 }

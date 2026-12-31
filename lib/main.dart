@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'auth_screens.dart';
 import 'home_screens.dart';
 import 'services.dart';
+import 'store.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -17,11 +20,13 @@ Future<void> main() async {
   }
   await Supabase.initialize(
     url: Env.supabaseUrl,
-    anonKey: Env.supabaseKey,
+    publishableKey: Env.supabaseKey,
     authOptions: const FlutterAuthClientOptions(authFlowType: AuthFlowType.pkce),
   );
   runApp(const MovieStackApp());
 }
+
+final messenger = GlobalKey<ScaffoldMessengerState>();
 
 class MovieStackApp extends StatelessWidget {
   const MovieStackApp({super.key});
@@ -29,6 +34,7 @@ class MovieStackApp extends StatelessWidget {
   Widget build(BuildContext c) => MaterialApp(
         title: 'MovieStack',
         debugShowCheckedModeBanner: false,
+        scaffoldMessengerKey: messenger,
         theme: buildTheme(),
         scrollBehavior: const _NoGlow(),
         home: const AuthGate(),
@@ -41,21 +47,53 @@ class _NoGlow extends MaterialScrollBehavior {
   Widget buildOverscrollIndicator(BuildContext c, Widget child, ScrollableDetails d) => child;
 }
 
-class AuthGate extends StatelessWidget {
+/// Shows the app to someone logged in and the welcome screen to anyone else.
+class AuthGate extends StatefulWidget {
   const AuthGate({super.key});
   @override
-  Widget build(BuildContext c) => StreamBuilder<AuthState>(
-        stream: sb.auth.onAuthStateChange,
-        builder: (c, __) {
-          if (sb.auth.currentSession == null) {
-            store.clear();
-            return const WelcomeScreen();
-          }
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (c.mounted) Navigator.of(c).popUntil((r) => r.isFirst);
-          });
-          return const Shell();
-        },
+  State<AuthGate> createState() => _AuthGateState();
+}
+
+class _AuthGateState extends State<AuthGate> {
+  String? uid = sb.auth.currentUser?.id;
+  bool newPassword = false;
+  late final StreamSubscription<AuthState> sub;
+
+  @override
+  void initState() {
+    super.initState();
+    sub = sb.auth.onAuthStateChange.listen(_changed, onError: (Object e) {
+      if (e is AuthRetryableFetchException) return; // Only offline.
+      messenger.currentState?.showSnackBar(SnackBar(content: Text(friendly(e), style: ts(14, color: C.danger))));
+    });
+  }
+
+  @override
+  void dispose() {
+    sub.cancel();
+    super.dispose();
+  }
+
+  void _changed(AuthState s) {
+    final id = s.session?.user.id, recovery = s.event == AuthChangeEvent.passwordRecovery;
+    // The login is renewed about every hour. That must not close what is open.
+    if (id == uid && !recovery) return;
+    if (id != uid) store.clear();
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    setState(() {
+      uid = id;
+      newPassword = id != null && (recovery || newPassword);
+    });
+  }
+
+  @override
+  Widget build(BuildContext c) => AnimatedSwitcher(
+        duration: const Duration(milliseconds: 420),
+        child: uid == null
+            ? const WelcomeScreen()
+            : newPassword
+                ? NewPasswordScreen(onDone: () => setState(() => newPassword = false))
+                : Shell(key: ValueKey(uid)),
       );
 }
 

@@ -1,5 +1,5 @@
--- OPTIONAL. Only run this if Discover says "TMDB is unreachable from this network".
--- It lets the app fetch TMDB through Supabase's servers. This file holds your TMDB key: gitignored, do not commit it.
+-- Lets the app fetch movie data through Supabase, for networks that block TMDB and for builds without a TMDB key.
+-- Replace YOUR_TMDB_API_KEY below in the SQL editor, then Run. Never commit the file with your key in it.
 create extension if not exists http with schema extensions;
 
 create or replace function public.tmdb_proxy(path text, params jsonb default '{}'::jsonb)
@@ -11,7 +11,7 @@ as $$
 declare
   resp extensions.http_response;
   qs text;
-  tmdb_key constant text := '1f842ec26f06e60362f1195b7362958a';
+  tmdb_key constant text := 'YOUR_TMDB_API_KEY';
 begin
   if auth.uid() is null then
     raise exception 'Not authenticated';
