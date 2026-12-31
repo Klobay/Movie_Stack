@@ -4,13 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'auth_screens.dart';
+import 'brand.dart';
 import 'home_screens.dart';
 import 'services.dart';
 import 'store.dart';
 import 'theme.dart';
-import 'widgets.dart';
 
-Future<void> main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SystemChrome.setSystemUIOverlayStyle(overlayStyle);
@@ -18,18 +18,21 @@ Future<void> main() async {
     runApp(const SetupNeededApp());
     return;
   }
-  await Supabase.initialize(
-    url: Env.supabaseUrl,
-    publishableKey: Env.supabaseKey,
-    authOptions: const FlutterAuthClientOptions(authFlowType: AuthFlowType.pkce),
-  );
-  runApp(const MovieStackApp());
+  runApp(MovieStackApp(
+    ready: Supabase.initialize(
+      url: Env.supabaseUrl,
+      publishableKey: Env.supabaseKey,
+      authOptions: const FlutterAuthClientOptions(authFlowType: AuthFlowType.pkce),
+    ),
+  ));
 }
 
 final messenger = GlobalKey<ScaffoldMessengerState>();
 
 class MovieStackApp extends StatelessWidget {
-  const MovieStackApp({super.key});
+  /// The opening animation plays until this is done, and a little after.
+  final Future<void>? ready;
+  const MovieStackApp({super.key, this.ready});
   @override
   Widget build(BuildContext c) => MaterialApp(
         title: 'MovieStack',
@@ -37,7 +40,7 @@ class MovieStackApp extends StatelessWidget {
         scaffoldMessengerKey: messenger,
         theme: buildTheme(),
         scrollBehavior: const _NoGlow(),
-        home: const AuthGate(),
+        home: ready == null ? const AuthGate() : Opening(ready: ready!, builder: (_) => const AuthGate()),
       );
 }
 
@@ -88,7 +91,7 @@ class _AuthGateState extends State<AuthGate> {
 
   @override
   Widget build(BuildContext c) => AnimatedSwitcher(
-        duration: const Duration(milliseconds: 420),
+        duration: const Duration(milliseconds: 280),
         child: uid == null
             ? const WelcomeScreen()
             : newPassword
@@ -103,32 +106,22 @@ class SetupNeededApp extends StatelessWidget {
   Widget build(BuildContext c) => MaterialApp(
         debugShowCheckedModeBanner: false,
         theme: buildTheme(),
-        home: Ambient(
-          child: Scaffold(
-            body: SafeArea(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(28, 0, 28, 28),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  const BrandBar(),
-                  const SizedBox(height: 40),
-                  Text('One more step', style: ts(34, ls: -1.4)),
-                  const SizedBox(height: 16),
-                  Text('Add your Movie Stack Supabase project to the app.', style: ts(15, color: C.ink2, h: 24 / 15)),
-                  const SizedBox(height: 24),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(color: C.card, borderRadius: BorderRadius.circular(14), border: Border.all(color: C.line)),
-                    child: Text(
-                      'Open lib/env_local.dart and replace:\n\n'
-                      'supabaseUrl  →  your Project URL\n'
-                      'supabaseKey  →  your publishable (anon) key\n\n'
-                      'Both are in Supabase → Project Settings → API. Then stop the app and run it again.',
-                      style: ts(14, h: 22 / 14),
-                    ),
-                  ),
-                ]),
-              ),
+        home: Scaffold(
+          backgroundColor: C.bg,
+          body: SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(28),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Mark(size: 48),
+                const SizedBox(height: 28),
+                Text('One more step', style: ts(32, w: FontWeight.w700, ls: -1)),
+                const SizedBox(height: 14),
+                Text(
+                  'Open lib/env_local.dart and fill in your Supabase project’s URL and publishable key. '
+                  'Both are in Supabase under Project Settings, API. Then stop the app and run it again.',
+                  style: ts(16, color: C.ink2, h: 1.5),
+                ),
+              ]),
             ),
           ),
         ),

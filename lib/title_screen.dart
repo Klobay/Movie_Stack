@@ -13,10 +13,11 @@ import 'theme.dart';
 import 'widgets.dart';
 
 /// [scope] keeps the travelling poster unique when a title is on screen more than once.
-Future<void> openTitle(BuildContext c, Media m, String scope) => Navigator.of(c).push(titleRoute(TitleScreen(m, heroTag: '$scope/${m.key}')));
+/// [px] is the size the poster is already shown at, so it travels without loading again.
+Future<void> openTitle(BuildContext c, Media m, String scope, {int px = 342}) => Navigator.of(c).push(titleRoute(TitleScreen(m, heroTag: '$scope/${m.key}', px: px)));
 
-void markWatched(BuildContext c, Media m, {DateTime? on, double? rating}) {
-  final undo = store.markWatched(m, on: on, rating: rating);
+void markWatched(BuildContext c, Media m, {double? rating}) {
+  final undo = store.markWatched(m, rating: rating);
   celebrate(c);
   toast(c, rating == null ? 'Marked as watched' : 'Rated ${rating.toStringAsFixed(1)}', undo: undo);
 }
@@ -34,19 +35,24 @@ void addToWishlist(BuildContext c, Media m) {
   unawaited(Tmdb.detail(m.type, m.tmdbId).then((d) => store.learn(d.media)).catchError((Object _) {}));
 }
 
-void seenNext(BuildContext c, Media m, Episode e) {
-  if (store.setEpisodes(m, [e], true)) {
+/// Marks episodes seen or not, and always says so.
+void markEpisodes(BuildContext c, Media m, List<Episode> list, bool on) {
+  if (list.isEmpty) return;
+  final (:done, :undo) = store.setEpisodes(m, list, on);
+  final what = list.length == 1 ? episodeName(list.first) : '${list.length} episodes';
+  if (done) {
     celebrate(c);
-    toast(c, 'You’re caught up on ${m.title}');
+    toast(c, 'You finished ${m.title}', undo: undo);
   } else {
     HapticFeedback.lightImpact();
+    toast(c, on ? '$what marked as seen' : '$what marked as not seen', undo: undo);
   }
 }
 
 String episodeName(Episode e) => 'S${e.$1} E${e.$2}';
 
 Future<void> removeTitle(BuildContext c, Media m, {VoidCallback? then}) async {
-  if (!await confirm(c, 'Remove title?', '“${m.title}” leaves your library, with its rating, note, episodes and watch dates.', 'Remove', danger: true)) return;
+  if (!await confirm(c, 'Remove title?', '“${m.title}” leaves your library, with its rating, note and episodes.', 'Remove', danger: true)) return;
   store.remove(m);
   if (c.mounted) toast(c, 'Removed from your library');
   then?.call();
@@ -65,7 +71,7 @@ class PosterCard extends StatelessWidget {
     final m = store.find(media) ?? media, next = store.next(m);
     final page = Navigator.of(c).context;
     Navigator.of(c).push(LiftMenu(box.localToGlobal(Offset.zero) & box.size, m.posterUrl, m.title, [
-      if (next != null && m.status == WatchStatus.watching) MenuAction(Icons.playlist_add_check_rounded, 'Seen ${episodeName(next)}', () => seenNext(c, m, next)),
+      if (next != null && m.status == WatchStatus.watching) MenuAction(Icons.playlist_add_check_rounded, 'Mark ${episodeName(next)} as seen', () => markEpisodes(c, m, [next], true)),
       if (m.status != WatchStatus.watched) MenuAction(Icons.check_rounded, 'Mark as watched', () => markWatched(c, m)),
       MenuAction(Icons.star_outline_rounded, m.rating == null ? 'Rate' : 'Change rating', () => showSheet<void>(page, (_) => RateSheet(m))),
       if (m.status != WatchStatus.watching) MenuAction(Icons.play_arrow_rounded, 'Watching now', () => moveTo(c, m, WatchStatus.watching)),
@@ -123,62 +129,101 @@ class PosterCard extends StatelessWidget {
 class TitleScreen extends StatefulWidget {
   final Media media;
   final String heroTag;
-  const TitleScreen(this.media, {super.key, required this.heroTag});
+  final int px;
+  const TitleScreen(this.media, {super.key, required this.heroTag, this.px = 342});
   @override
   State<TitleScreen> createState() => _TitleState();
 }
 
 class _TitleState extends State<TitleScreen> {
   late Media known = widget.media;
-  Map<String, List<WatchOption>>? watch;
-  bool failed = false, story = false;
+  final watch = ValueNotifier<Map<String, List<WatchOption>>?>(null);
+  final failed = ValueNotifier(false);
   final offset = ValueNotifier<double>(0);
+  bool story = false;
+
+  /// False while the page is still opening. Heavy parts wait for it, to keep the opening smooth.
+  bool arrived = false;
   int? season;
   static String? region;
+  Animation<double>? opening;
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (opening != null || arrived) return;
+    opening = ModalRoute.of(context)?.animation;
+    if (opening == null || opening!.isCompleted) {
+      _arrive();
+    } else {
+      opening!.addStatusListener(_opened);
+    }
+  }
+
+  void _opened(AnimationStatus s) {
+    if (s != AnimationStatus.completed) return;
+    opening!.removeStatusListener(_opened);
+    if (mounted) setState(_arrive);
+  }
+
+  void _arrive() {
+    arrived = true;
     _load();
     if (region == null) _region();
   }
 
   @override
   void dispose() {
+    opening?.removeStatusListener(_opened);
     offset.dispose();
+    watch.dispose();
+    failed.dispose();
     super.dispose();
   }
 
   Future<void> _region() async {
     final saved = (await SharedPreferences.getInstance()).getString('region');
-    if (mounted) setState(() => region = saved ?? WidgetsBinding.instance.platformDispatcher.locale.countryCode ?? 'US');
+    region = saved ?? WidgetsBinding.instance.platformDispatcher.locale.countryCode ?? 'US';
   }
 
   Future<void> _load() async {
-    setState(() => failed = false);
+    failed.value = false;
     try {
       final d = await Tmdb.detail(known.type, known.tmdbId);
+      if (!mounted) return store.learn(d.media);
+      setState(() => known = known.withFacts(d.media));
+      watch.value = d.watch;
       store.learn(d.media);
-      if (mounted) setState(() { known = known.withFacts(d.media); watch = d.watch; });
     } catch (_) {
-      if (mounted) setState(() => failed = true);
+      if (mounted) failed.value = true;
     }
   }
 
   void _more(Media m) => showSheet<void>(
         context,
         (c) => Column(children: [
+          if (m.status == WatchStatus.watched)
+            InfoRow('I watched it again', store.watches(m).length > 1 ? 'Watched ${store.watches(m).length} times' : '', () {
+              Navigator.pop(c);
+              store.addWatch(m, DateTime.now());
+              celebrate(context);
+            }, icon: Icons.replay_rounded),
+          if (m.saved)
+            InfoRow((m.note ?? '').isEmpty ? 'Add a note' : 'Edit your note', '', () {
+              Navigator.pop(c);
+              showSheet<void>(context, (_) => NoteSheet(m));
+            }, icon: Icons.edit_outlined),
           InfoRow('Open on TMDB', '', () {
             Navigator.pop(c);
             _open('https://www.themoviedb.org/${m.type.key}/${m.tmdbId}');
-          }),
+          }, icon: Icons.north_east_rounded),
           if (m.saved)
             InfoRow('Remove from library', '', () {
               Navigator.pop(c);
               removeTitle(context, m, then: () {
                 if (mounted) Navigator.pop(context);
               });
-            }, color: C.danger),
+            }, color: C.danger, icon: Icons.delete_outline_rounded),
         ]),
       );
 
@@ -187,22 +232,28 @@ class _TitleState extends State<TitleScreen> {
     if (!ok && mounted) toast(context, 'Couldn’t open the link', error: true);
   }
 
-  Widget _action(IconData icon, String label, bool on, VoidCallback tap) => Expanded(
+  void _status(Media m, WatchStatus s) {
+    if (store.find(m)?.status == s) return;
+    if (s == WatchStatus.watched) {
+      markWatched(context, m);
+    } else if (s == WatchStatus.wishlist && !m.saved) {
+      addToWishlist(context, m);
+    } else {
+      moveTo(context, m, s);
+    }
+  }
+
+  Widget _action(IconData icon, String label, VoidCallback tap, {bool on = false}) => Expanded(
         child: Bounce(
           onTap: tap,
-          selected: on,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 220),
-            constraints: const BoxConstraints(minHeight: 64),
-            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
-            decoration: BoxDecoration(color: on ? const Color(0x29F4B942) : const Color(0x17FFFFFF), borderRadius: BorderRadius.circular(18)),
-            child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-              AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 260),
-                  transitionBuilder: (w, a) => ScaleTransition(scale: CurvedAnimation(parent: a, curve: Curves.easeOutBack), child: w),
-                  child: Icon(icon, key: ValueKey(icon), size: 23, color: on ? C.gold : C.ink)),
-              const SizedBox(height: 4),
-              Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(12.5, w: FontWeight.w500, color: on ? C.gold : C.ink)),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 54),
+            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
+            decoration: BoxDecoration(color: const Color(0x17FFFFFF), borderRadius: BorderRadius.circular(20)),
+            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              Icon(icon, size: 21, color: on ? C.gold : C.ink),
+              const SizedBox(width: 8),
+              Flexible(child: Text(label, textAlign: TextAlign.center, style: ts(14.5, w: FontWeight.w600, color: on ? C.gold : C.ink))),
             ]),
           ),
         ),
@@ -211,135 +262,116 @@ class _TitleState extends State<TitleScreen> {
   Widget _episodes(Media m) {
     final seasons = (m.seasons ?? const <int, int>{}).keys.toList()..sort();
     if (seasons.isEmpty) return const SizedBox.shrink();
-    final seen = store.seen(m), next = store.next(m);
+    final seen = store.seen(m), all = airedEpisodes(m), next = store.next(m);
     final s = season ?? next?.$1 ?? seasons.last, n = m.seasons![s] ?? 0;
-    final left = [for (var e = 1; e <= n; e++) if (!seen.contains((s, e))) e].length;
+    final here = [for (var e = 1; e <= n; e++) (s, e)], unseen = here.where((e) => !seen.contains(e)).toList();
+    final count = all.where(seen.contains).length;
     return _Section(
-      seasons.length == 1 ? 'Episodes' : 'Season $s',
-      trailing: Text(left == 0 ? 'All seen' : '$left left', style: ts(14, color: C.ink2)),
+      'Episodes',
+      trailing: Text(count == all.length ? 'All seen' : '$count of ${all.length} seen', style: ts(14, color: C.ink2)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(3),
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(end: count / all.length),
+            duration: const Duration(milliseconds: 300),
+            curve: Curves.easeOutCubic,
+            builder: (_, v, __) => LinearProgressIndicator(value: v, minHeight: 5, backgroundColor: const Color(0x1FFFFFFF)),
+          ),
+        ),
+        const SizedBox(height: 16),
         if (seasons.length > 1) ...[
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             clipBehavior: Clip.none,
-            child: Row(children: [for (final x in seasons) Padding(padding: const EdgeInsets.only(right: 8), child: ChipPill('$x', x == s, () => setState(() => season = x)))]),
+            child: Row(children: [for (final x in seasons) Padding(padding: const EdgeInsets.only(right: 8), child: ChipPill('Season $x', x == s, () => setState(() => season = x)))]),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
         ],
         LayoutBuilder(builder: (_, box) {
-          final cols = math.max(4, ((box.maxWidth + 6) / 54).floor()), w = (box.maxWidth - 6 * (cols - 1)) / cols;
-          return Wrap(spacing: 6, runSpacing: 6, children: [
-            for (var e = 1; e <= n; e++)
-              Bounce(
-                label: 'Episode $e, ${seen.contains((s, e)) ? 'seen' : 'not seen'}',
-                selected: seen.contains((s, e)),
-                onTap: () {
-                  if (seen.contains((s, e))) {
-                    HapticFeedback.selectionClick();
-                    store.setEpisodes(m, [(s, e)], false);
-                  } else {
-                    seenNext(context, m, (s, e));
-                  }
-                },
-                onLongPress: () {
-                  HapticFeedback.mediumImpact();
-                  final upTo = airedEpisodes(m).where((x) => x.$1 < s || (x.$1 == s && x.$2 <= e)).where((x) => !seen.contains(x)).toList();
-                  if (upTo.isEmpty) return;
-                  if (store.setEpisodes(m, upTo, true)) celebrate(context);
-                },
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 240),
-                  curve: Curves.easeOut,
-                  width: w,
-                  constraints: const BoxConstraints(minHeight: 48),
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: seen.contains((s, e)) ? C.gold : const Color(0x1AFFFFFF),
-                    borderRadius: BorderRadius.circular(12),
-                    border: next == (s, e) ? Border.all(color: C.gold, width: 1.5) : null,
-                  ),
-                  child: Text('$e', textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.5), style: ts(16, w: FontWeight.w600, color: seen.contains((s, e)) ? C.onGold : C.ink)),
-                ),
+          final cols = math.max(4, ((box.maxWidth + 8) / 66).floor()), w = (box.maxWidth - 8 * (cols - 1)) / cols;
+          return Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final e in here)
+              _EpisodeBox(
+                e.$2,
+                seen.contains(e),
+                w,
+                key: ValueKey(e),
+                onTap: () => markEpisodes(context, m, [e], !seen.contains(e)),
+                onHold: () => markEpisodes(context, m, all.where((x) => (x.$1 < s || (x.$1 == s && x.$2 <= e.$2)) && !seen.contains(x)).toList(), true),
               ),
           ]);
         }),
+        const SizedBox(height: 14),
+        OutlineBtn(
+          unseen.isEmpty ? 'Mark season $s as not seen' : 'Mark all of season $s as seen',
+          onTap: () => unseen.isEmpty ? markEpisodes(context, m, here, false) : markEpisodes(context, m, unseen, true),
+        ),
         const SizedBox(height: 10),
-        Text('Hold an episode to mark everything before it too.', style: ts(13, color: C.muted)),
+        Text('Hold an episode to mark everything up to it.', style: ts(13, color: C.muted)),
       ]),
     );
   }
 
-  Widget _where(Media m) {
-    final here = watch?[region] ?? const <WatchOption>[];
-    return _Section(
-      'Where to watch',
-      trailing: (watch ?? const {}).isEmpty
-          ? null
-          : Bounce(
-              onTap: () => showSheet<void>(context, (c) {
-                final codes = {...watch!.keys, region!}.toList()..sort((a, b) => countryName(a).compareTo(countryName(b)));
-                return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('Your country', style: ts(20, w: FontWeight.w600, ls: -0.4)),
-                  const SizedBox(height: 10),
-                  for (final x in codes)
-                    InfoRow(countryName(x), x == region ? 'Selected' : '', () async {
-                      setState(() => region = x);
-                      Navigator.pop(c);
-                      await (await SharedPreferences.getInstance()).setString('region', x);
-                    }),
-                ]);
-              }),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Text(countryName(region ?? ''), style: ts(14, color: C.gold, w: FontWeight.w600)),
-                  const Icon(Icons.expand_more_rounded, size: 19, color: C.gold),
-                ]),
-              ),
-            ),
-      child: watch == null
-          ? (failed ? OutlineBtn('Couldn’t load. Try again', onTap: _load) : const Shimmer(height: 64, radius: 18))
-          : here.isEmpty
-              ? Text(watch!.isEmpty ? 'No streaming service lists this title yet.' : 'Not on any service in ${countryName(region ?? '')} right now. Another country may have it.', style: ts(15, color: C.ink2, h: 1.45))
-              : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Panel([
-                    for (final o in here)
-                      InfoRow(o.name, o.kind, () => _open(o.url),
-                          icon: Icons.north_east_rounded,
-                          leading: SizedBox.square(dimension: 38, child: Cover(o.logoUrl, radius: 9, px: 92))),
-                  ]),
-                  const SizedBox(height: 8),
-                  Text('Availability by JustWatch', style: ts(12.5, color: C.muted)),
-                ]),
-    );
-  }
+  Widget _where(Media m) => ListenableBuilder(
+        listenable: Listenable.merge([watch, failed]),
+        builder: (c, _) => StatefulBuilder(builder: (c, redraw) {
+          final all = watch.value, here = all?[region] ?? const <WatchOption>[];
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 12, children: [
+              Text('Where to watch', style: ts(20, w: FontWeight.w600, ls: -0.4)),
+              if (all != null && all.isNotEmpty)
+                Bounce(
+                  onTap: () => showSheet<void>(c, (d) {
+                    final codes = {...all.keys, region!}.toList()..sort((a, b) => countryName(a).compareTo(countryName(b)));
+                    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('Your country', style: ts(20, w: FontWeight.w600, ls: -0.4)),
+                      const SizedBox(height: 10),
+                      for (final x in codes)
+                        InfoRow(countryName(x), '', () async {
+                          redraw(() => region = x);
+                          Navigator.pop(d);
+                          await (await SharedPreferences.getInstance()).setString('region', x);
+                        }, icon: x == region ? Icons.check_rounded : null, color: x == region ? C.gold : C.ink),
+                    ]);
+                  }),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 44),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Text(countryName(region ?? ''), style: ts(14, color: C.gold, w: FontWeight.w600)),
+                      const Icon(Icons.expand_more_rounded, size: 19, color: C.gold),
+                    ]),
+                  ),
+                ),
+            ]),
+            const SizedBox(height: 12),
+            if (all == null && failed.value)
+              OutlineBtn('Couldn’t load. Try again', onTap: _load)
+            else if (all == null)
+              const Shimmer(height: 162, radius: 18)
+            else if (here.isEmpty)
+              Text(all.isEmpty ? 'No streaming service lists this title yet.' : 'Not on any service in ${countryName(region ?? '')} right now. Another country may have it.', style: ts(15, color: C.ink2, h: 1.45))
+            else ...[
+              Panel([
+                for (final o in here) InfoRow(o.name, o.kind, () => _open(o.url), icon: Icons.north_east_rounded, leading: SizedBox.square(dimension: 38, child: Cover(o.logoUrl, radius: 9, px: 92))),
+              ]),
+              const SizedBox(height: 10),
+              Text('Availability by JustWatch', style: ts(12.5, color: C.muted)),
+            ],
+          ]);
+        }),
+      );
 
   @override
   Widget build(BuildContext context) {
-    final w = MediaQuery.sizeOf(context).width, h = MediaQuery.sizeOf(context).height, posterH = math.min(w * 1.5, h * 0.72);
+    final size = MediaQuery.sizeOf(context), pad = MediaQuery.paddingOf(context), posterH = math.min(size.width * 1.5, size.height * 0.62);
     return Recede(
       child: Scaffold(
         backgroundColor: C.bg,
-        body: ListenableBuilder(
-          listenable: store,
-          builder: (context, _) {
-            final m = store.find(known) ?? known, st = store.find(known)?.status;
-            final watches = store.watches(m), done = st == WatchStatus.watched, next = store.next(m);
-            final poster = SizedBox(
-              height: posterH,
-              width: w,
-              child: Stack(fit: StackFit.expand, children: [
-                Hero(
-                  tag: widget.heroTag,
-                  flightShuttleBuilder: (a, b, d, e, f) => posterFlight(a, b, d, e, f, m.posterUrl),
-                  child: Cover(m.posterUrl, radius: 0),
-                ),
-                // The sharp version fades in over the small one that travelled.
-                Cover(m.posterUrl, radius: 0, px: 780),
-              ]),
-            );
+        body: BackdropGroup(
+          child: StoreBuilder((context) {
+            final m = store.find(known) ?? known;
             return Stack(children: [
-              Positioned.fill(child: PosterGlow(m.posterUrl, strength: 0.5)),
               Positioned.fill(
                 child: NotificationListener<ScrollUpdateNotification>(
                   onNotification: (n) {
@@ -347,122 +379,115 @@ class _TitleState extends State<TitleScreen> {
                     return false;
                   },
                   child: SingleChildScrollView(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    Stack(children: [
-                      ShaderMask(
-                        blendMode: BlendMode.dstIn,
-                        shaderCallback: (r) => const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.white, Colors.white, Color(0x40FFFFFF), Colors.transparent], stops: [0, 0.5, 0.75, 0.86]).createShader(r),
-                        child: poster,
-                      ),
-                      Padding(
-                        padding: EdgeInsets.fromLTRB(20, posterH * 0.80, 20, 0),
-                        child: Entrance(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      Stack(children: [
+                        RepaintBoundary(
                           child: SizedBox(
-                            width: double.infinity,
-                            child: Column(children: [
-                              Semantics(header: true, child: Text(m.title, textAlign: TextAlign.center, maxLines: 4, overflow: TextOverflow.ellipsis, style: ts(m.title.length > 26 ? 27 : 34, w: FontWeight.w700, ls: -1, h: 1.14))),
-                              const SizedBox(height: 6),
-                              Text(meta(m), textAlign: TextAlign.center, style: ts(14, color: C.ink2)),
-                              const SizedBox(height: 18),
-                              _MainButton(
-                                done: done,
-                                label: done ? 'Watched' : (next != null && st == WatchStatus.watching ? 'Seen ${episodeName(next)}' : 'Mark as watched'),
-                                onTap: () => done
-                                    ? showSheet<void>(context, (_) => HistorySheet(m))
-                                    : (next != null && st == WatchStatus.watching ? seenNext(context, m, next) : markWatched(context, m)),
+                            height: posterH,
+                            child: Stack(fit: StackFit.expand, children: [
+                              Hero(
+                                tag: widget.heroTag,
+                                createRectTween: (a, b) => RectTween(begin: a, end: b),
+                                flightShuttleBuilder: (a, b, d, e, f) => posterFlight(a, b, d, e, f, m.posterUrl, widget.px),
+                                child: Cover(m.posterUrl, radius: 0, px: widget.px),
                               ),
-                              const SizedBox(height: 8),
-                              Row(children: [
-                                _action(st == WatchStatus.wishlist ? Icons.bookmark_rounded : Icons.bookmark_outline_rounded, 'Wishlist', st == WatchStatus.wishlist, () {
-                                  if (st == null) {
-                                    addToWishlist(context, m);
-                                  } else if (st != WatchStatus.wishlist) {
-                                    moveTo(context, m, WatchStatus.wishlist);
-                                  }
-                                }),
-                                const SizedBox(width: 8),
-                                _action(m.rating == null ? Icons.star_outline_rounded : Icons.star_rounded, m.rating?.toStringAsFixed(1) ?? 'Rate', m.rating != null, () => showSheet<void>(context, (_) => RateSheet(m))),
-                                const SizedBox(width: 8),
-                                _action(Icons.play_arrow_rounded, 'Watching', st == WatchStatus.watching, () {
-                                  if (st != WatchStatus.watching) moveTo(context, m, WatchStatus.watching);
-                                }),
-                              ]),
+                              // The sharp version fades in over the small one that travelled.
+                              if (arrived) Cover(m.posterUrl, radius: 0, px: 780, holdColor: Colors.transparent),
+                              const DecoratedBox(
+                                decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0x000E0C0D), Color(0xCC0E0C0D), C.bg, C.bg], stops: [0.45, 0.76, 0.88, 1])),
+                              ),
                             ]),
                           ),
                         ),
-                      ),
-                    ]),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                        if ((m.overview ?? '').isNotEmpty)
-                          Bounce(
-                            onTap: () => setState(() => story = !story),
-                            child: Padding(
-                              padding: const EdgeInsets.only(top: 20),
-                              child: AnimatedSize(
-                                duration: const Duration(milliseconds: 260),
-                                curve: Curves.easeOutCubic,
-                                alignment: Alignment.topCenter,
-                                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                  Text(m.overview!, maxLines: story ? null : 3, overflow: story ? null : TextOverflow.ellipsis, style: ts(15, color: C.ink2, h: 1.5)),
-                                  if (m.overview!.length > 120) Padding(padding: const EdgeInsets.only(top: 6), child: Text(story ? 'Less' : 'More', style: ts(14, w: FontWeight.w600))),
-                                ]),
+                        Padding(
+                          padding: EdgeInsets.fromLTRB(20, posterH * 0.78, 20, 0),
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                            Semantics(header: true, child: Text(m.title, textAlign: TextAlign.center, maxLines: 4, overflow: TextOverflow.ellipsis, style: ts(m.title.length > 26 ? 26 : 32, w: FontWeight.w700, ls: -1, h: 1.14))),
+                            const SizedBox(height: 6),
+                            Text(meta(m), textAlign: TextAlign.center, style: ts(14, color: C.ink2)),
+                            const SizedBox(height: 20),
+                            Segmented<WatchStatus>(
+                              const [(WatchStatus.wishlist, 'Wishlist', Icons.bookmark_outline_rounded), (WatchStatus.watching, 'Watching', Icons.play_arrow_rounded), (WatchStatus.watched, 'Watched', Icons.check_rounded)],
+                              m.status,
+                              (s) => _status(m, s),
+                            ),
+                            const SizedBox(height: 10),
+                            Row(children: [
+                              _action(m.rating == null ? Icons.star_outline_rounded : Icons.star_rounded, m.rating == null ? 'Rate' : 'Rated ${m.rating!.toStringAsFixed(1)}', () => showSheet<void>(context, (_) => RateSheet(m)), on: m.rating != null),
+                              const SizedBox(width: 10),
+                              _action(Icons.live_tv_rounded, 'Where to watch', () => showSheet<void>(context, (_) => _where(m))),
+                            ]),
+                          ]),
+                        ),
+                      ]),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                          if ((m.overview ?? '').isNotEmpty)
+                            Bounce(
+                              onTap: () => setState(() => story = !story),
+                              child: Padding(
+                                padding: const EdgeInsets.only(top: 22),
+                                child: AnimatedSize(
+                                  duration: const Duration(milliseconds: 220),
+                                  curve: Curves.easeOutCubic,
+                                  alignment: Alignment.topCenter,
+                                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                    Text(m.overview!, maxLines: story ? null : 3, overflow: story ? null : TextOverflow.ellipsis, style: ts(15, color: C.ink2, h: 1.5)),
+                                    if (m.overview!.length > 120) Padding(padding: const EdgeInsets.only(top: 6), child: Text(story ? 'Less' : 'More', style: ts(14, w: FontWeight.w600))),
+                                  ]),
+                                ),
                               ),
                             ),
-                          ),
-                        if (m.isTv) _episodes(m),
-                        _where(m),
-                        if (m.saved)
-                          _Section(
-                            'Your notes',
-                            child: Panel([
-                              InfoRow(
-                                  'Watched',
-                                  watches.isEmpty ? (done ? 'Add a date' : 'Not yet') : (watches.length == 1 ? niceDay(watches.first.day) : '${watches.length} times, last ${niceDay(watches.first.day).toLowerCase()}'),
-                                  () => showSheet<void>(context, (_) => HistorySheet(m))),
-                              InfoRow((m.note ?? '').isEmpty ? 'Add a note' : m.note!, '', () => showSheet<void>(context, (_) => NoteSheet(m))),
-                            ]),
-                          ),
-                        const SizedBox(height: 28),
-                        Text('This product uses the TMDB API but is not endorsed or certified by TMDB.', textAlign: TextAlign.center, style: ts(12, color: C.muted, h: 1.4)),
-                        SizedBox(height: MediaQuery.paddingOf(context).bottom + 28),
-                      ]),
-                    ),
-                  ]),
+                          if (arrived && m.isTv) _episodes(m),
+                          if (arrived && (m.note ?? '').isNotEmpty) _Section('Your note', child: Panel([InfoRow(m.note!, '', () => showSheet<void>(context, (_) => NoteSheet(m)), icon: Icons.edit_outlined)])),
+                          const SizedBox(height: 32),
+                          Text('This product uses the TMDB API but is not endorsed or certified by TMDB.', textAlign: TextAlign.center, style: ts(12, color: C.muted, h: 1.4)),
+                          SizedBox(height: pad.bottom + 28),
+                        ]),
+                      ),
+                    ]),
                   ),
                 ),
               ),
-              Positioned(left: 0, right: 0, top: 0, child: BlurBar(m.title, offset, from: posterH * 0.80 - 70, side: 74)),
-              Positioned(left: 16, top: MediaQuery.paddingOf(context).top + 8, child: GlassButton(Icons.arrow_back_rounded, 'Back', () => Navigator.pop(context))),
-              Positioned(right: 16, top: MediaQuery.paddingOf(context).top + 8, child: GlassButton(Icons.more_horiz_rounded, 'More', () => _more(m))),
+              Positioned(left: 0, right: 0, top: 0, child: BlurBar(m.title, offset, from: posterH * 0.78 - 60, side: 74)),
+              Positioned(left: 16, top: pad.top + 8, child: GlassButton(Icons.arrow_back_rounded, 'Back', () => Navigator.pop(context))),
+              Positioned(right: 16, top: pad.top + 8, child: GlassButton(Icons.more_horiz_rounded, 'More', () => _more(m))),
             ]);
-          },
+          }),
         ),
       ),
     );
   }
 }
 
-class _MainButton extends StatelessWidget {
-  final bool done;
-  final String label;
-  final VoidCallback onTap;
-  const _MainButton({required this.done, required this.label, required this.onTap});
+/// An episode. Seen is gold with a tick, not seen is grey with only its number.
+class _EpisodeBox extends StatelessWidget {
+  final int number;
+  final bool seen;
+  final double width;
+  final VoidCallback onTap, onHold;
+  const _EpisodeBox(this.number, this.seen, this.width, {super.key, required this.onTap, required this.onHold});
   @override
   Widget build(BuildContext context) => Bounce(
+        label: 'Episode $number, ${seen ? 'seen' : 'not seen'}',
+        selected: seen,
         onTap: onTap,
+        onLongPress: onHold,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 280),
+          duration: const Duration(milliseconds: 180),
           curve: Curves.easeOut,
-          constraints: const BoxConstraints(minHeight: 56),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          decoration: BoxDecoration(color: done ? const Color(0x2EF4B942) : C.gold, borderRadius: BorderRadius.circular(18)),
-          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Icon(Icons.check_rounded, size: 22, color: done ? C.gold : C.onGold),
-            const SizedBox(width: 8),
-            Flexible(child: Text(label, style: ts(16, w: FontWeight.w600, color: done ? C.gold : C.onGold))),
-          ]),
+          width: width,
+          constraints: const BoxConstraints(minHeight: 54),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(color: seen ? C.gold : const Color(0x17FFFFFF), borderRadius: BorderRadius.circular(14)),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              if (seen) const Padding(padding: EdgeInsets.only(right: 3), child: Icon(Icons.check_rounded, size: 17, color: C.onGold)),
+              Text('$number', style: ts(16, w: FontWeight.w600, color: seen ? C.onGold : C.ink)),
+            ]),
+          ),
         ),
       );
 }
@@ -524,9 +549,6 @@ class InfoRow extends StatelessWidget {
       );
 }
 
-Future<DateTime?> pickDay(BuildContext c, [DateTime? from]) =>
-    showDatePicker(context: c, initialDate: from ?? DateTime.now(), firstDate: DateTime(1920), lastDate: DateTime.now());
-
 class RateSheet extends StatefulWidget {
   final Media media;
   const RateSheet(this.media, {super.key});
@@ -537,7 +559,6 @@ class RateSheet extends StatefulWidget {
 class _RateState extends State<RateSheet> {
   late final now = store.find(widget.media);
   late double v = now?.rating ?? 7;
-  DateTime day = DateTime.now();
 
   /// Rating something you haven't marked yet marks it watched. A show you're partway through stays Watching.
   late final finishes = now?.status != WatchStatus.watched && now?.status != WatchStatus.watching;
@@ -546,7 +567,7 @@ class _RateState extends State<RateSheet> {
     final page = Navigator.of(context).context;
     Navigator.pop(context);
     if (finishes) {
-      markWatched(page, widget.media, on: day, rating: v);
+      markWatched(page, widget.media, rating: v);
     } else {
       final before = now?.rating;
       store.rate(widget.media, v);
@@ -600,55 +621,15 @@ class _RateState extends State<RateSheet> {
         Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text('Awful', style: ts(13, color: C.muted)), Text('Masterpiece', style: ts(13, color: C.muted))]),
         const SizedBox(height: 16),
         if (finishes)
-          Panel([
-            InfoRow('Watched on', niceDay(dayKey(day)), () async {
-              final d = await pickDay(context, day);
-              if (d != null && mounted) setState(() => day = d);
-            })
-          ])
+          Text('Saving also marks it as watched.', textAlign: TextAlign.center, style: ts(14, color: C.ink2))
         else if (now?.rating != null)
-          Panel([
-            InfoRow('Remove rating', '', () {
-              Navigator.pop(context);
-              store.rate(widget.media, null);
-            }, color: C.danger)
-          ]),
+          OutlineBtn('Remove rating', color: C.danger, onTap: () {
+            Navigator.pop(context);
+            store.rate(widget.media, null);
+          }),
         const SizedBox(height: 16),
-        PrimaryButton('Save rating', weight: FontWeight.w600, onTap: _save),
+        PrimaryButton('Save rating', onTap: _save),
       ]);
-}
-
-class HistorySheet extends StatelessWidget {
-  final Media media;
-  const HistorySheet(this.media, {super.key});
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-        listenable: store,
-        builder: (context, _) {
-          final list = store.watches(media), watched = store.find(media)?.status == WatchStatus.watched;
-          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text('When you watched it', style: ts(20, w: FontWeight.w600, ls: -0.4)),
-            const SizedBox(height: 12),
-            if (list.isEmpty)
-              Text('No dates yet. Add one if you remember it.', style: ts(15, color: C.ink2, h: 1.45))
-            else
-              Panel([
-                for (final w in list)
-                  Row(children: [
-                    Expanded(child: InfoRow(niceDay(w.day), '', null)),
-                    IconButton(tooltip: 'Delete ${niceDay(w.day)}', icon: const Icon(Icons.close_rounded, size: 20, color: C.muted), onPressed: () => store.removeWatch(media, w)),
-                  ]),
-              ]),
-            const SizedBox(height: 16),
-            PrimaryButton(list.isEmpty ? 'Add a date' : 'I watched it again', weight: FontWeight.w600, onTap: () async {
-              final d = await pickDay(context);
-              if (d == null) return;
-              watched ? store.addWatch(media, d) : store.markWatched(media, on: d);
-              unawaited(HapticFeedback.mediumImpact());
-            }),
-          ]);
-        },
-      );
 }
 
 class NoteSheet extends StatefulWidget {
@@ -689,7 +670,7 @@ class _NoteState extends State<NoteSheet> {
           ),
         ),
         const SizedBox(height: 16),
-        PrimaryButton('Save note', weight: FontWeight.w600, onTap: () {
+        PrimaryButton('Save note', onTap: () {
           store.setNote(widget.media, c.text);
           Navigator.pop(context);
         }),
@@ -697,12 +678,69 @@ class _NoteState extends State<NoteSheet> {
 }
 
 const _countries = {
-  'AE': 'United Arab Emirates', 'AR': 'Argentina', 'AT': 'Austria', 'AU': 'Australia', 'BE': 'Belgium', 'BG': 'Bulgaria', 'BH': 'Bahrain', 'BR': 'Brazil',
-  'CA': 'Canada', 'CH': 'Switzerland', 'CL': 'Chile', 'CO': 'Colombia', 'CZ': 'Czechia', 'DE': 'Germany', 'DK': 'Denmark', 'DZ': 'Algeria', 'EG': 'Egypt', 'ES': 'Spain',
-  'FI': 'Finland', 'FR': 'France', 'GB': 'United Kingdom', 'GR': 'Greece', 'HK': 'Hong Kong', 'HU': 'Hungary', 'ID': 'Indonesia', 'IE': 'Ireland', 'IL': 'Israel',
-  'IN': 'India', 'IQ': 'Iraq', 'IT': 'Italy', 'JO': 'Jordan', 'JP': 'Japan', 'KR': 'South Korea', 'KW': 'Kuwait', 'LB': 'Lebanon', 'LY': 'Libya', 'MA': 'Morocco', 'MX': 'Mexico',
-  'MY': 'Malaysia', 'NG': 'Nigeria', 'NL': 'Netherlands', 'NO': 'Norway', 'NZ': 'New Zealand', 'OM': 'Oman', 'PE': 'Peru', 'PH': 'Philippines', 'PK': 'Pakistan', 'PL': 'Poland',
-  'PS': 'Palestine', 'PT': 'Portugal', 'QA': 'Qatar', 'RO': 'Romania', 'RU': 'Russia', 'SA': 'Saudi Arabia', 'SE': 'Sweden', 'SG': 'Singapore', 'TH': 'Thailand', 'TN': 'Tunisia',
-  'TR': 'Türkiye', 'TW': 'Taiwan', 'UA': 'Ukraine', 'US': 'United States', 'YE': 'Yemen', 'ZA': 'South Africa',
+  'AE': 'United Arab Emirates',
+  'AR': 'Argentina',
+  'AT': 'Austria',
+  'AU': 'Australia',
+  'BE': 'Belgium',
+  'BG': 'Bulgaria',
+  'BH': 'Bahrain',
+  'BR': 'Brazil',
+  'CA': 'Canada',
+  'CH': 'Switzerland',
+  'CL': 'Chile',
+  'CO': 'Colombia',
+  'CZ': 'Czechia',
+  'DE': 'Germany',
+  'DK': 'Denmark',
+  'DZ': 'Algeria',
+  'EG': 'Egypt',
+  'ES': 'Spain',
+  'FI': 'Finland',
+  'FR': 'France',
+  'GB': 'United Kingdom',
+  'GR': 'Greece',
+  'HK': 'Hong Kong',
+  'HU': 'Hungary',
+  'ID': 'Indonesia',
+  'IE': 'Ireland',
+  'IL': 'Israel',
+  'IN': 'India',
+  'IQ': 'Iraq',
+  'IT': 'Italy',
+  'JO': 'Jordan',
+  'JP': 'Japan',
+  'KR': 'South Korea',
+  'KW': 'Kuwait',
+  'LB': 'Lebanon',
+  'LY': 'Libya',
+  'MA': 'Morocco',
+  'MX': 'Mexico',
+  'MY': 'Malaysia',
+  'NG': 'Nigeria',
+  'NL': 'Netherlands',
+  'NO': 'Norway',
+  'NZ': 'New Zealand',
+  'OM': 'Oman',
+  'PE': 'Peru',
+  'PH': 'Philippines',
+  'PK': 'Pakistan',
+  'PL': 'Poland',
+  'PS': 'Palestine',
+  'PT': 'Portugal',
+  'QA': 'Qatar',
+  'RO': 'Romania',
+  'RU': 'Russia',
+  'SA': 'Saudi Arabia',
+  'SE': 'Sweden',
+  'SG': 'Singapore',
+  'TH': 'Thailand',
+  'TN': 'Tunisia',
+  'TR': 'Türkiye',
+  'TW': 'Taiwan',
+  'UA': 'Ukraine',
+  'US': 'United States',
+  'YE': 'Yemen',
+  'ZA': 'South Africa',
 };
 String countryName(String code) => _countries[code] ?? code;

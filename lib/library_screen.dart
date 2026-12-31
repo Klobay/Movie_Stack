@@ -17,11 +17,20 @@ class LibraryScreen extends StatefulWidget {
 
 class _LibraryState extends State<LibraryScreen> {
   final pages = PageController();
-  int at = 0;
+  final at = ValueNotifier(0), glow = ValueNotifier<String?>(null);
+  List<Media> next = const [];
+
   @override
   void dispose() {
     pages.dispose();
+    at.dispose();
+    glow.dispose();
     super.dispose();
+  }
+
+  void _turned(int v) {
+    at.value = v;
+    glow.value = next.elementAtOrNull(v)?.posterUrl ?? store.recentlyWatched.firstOrNull?.posterUrl;
   }
 
   void _all(LibraryQuery q, {bool search = false}) => Navigator.of(context).push(titleRoute(AllTitlesScreen(q, search: search)));
@@ -42,9 +51,9 @@ class _LibraryState extends State<LibraryScreen> {
         child: Stack(fit: StackFit.expand, children: [
           Bounce(
             label: 'Open ${m.title}',
-            onTap: () => openTitle(context, m, 'next'),
+            onTap: () => openTitle(context, m, 'next', px: 500),
             child: Stack(fit: StackFit.expand, children: [
-              Hero(tag: 'next/${m.key}', flightShuttleBuilder: (a, b, d, e, f) => posterFlight(a, b, d, e, f, m.posterUrl), child: Cover(m.posterUrl, radius: 24, px: 780)),
+              Hero(tag: 'next/${m.key}', createRectTween: (a, b) => RectTween(begin: a, end: b), flightShuttleBuilder: (a, b, d, e, f) => posterFlight(a, b, d, e, f, m.posterUrl, 500), child: Cover(m.posterUrl, radius: 24, px: 500)),
               DecoratedBox(
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(24),
@@ -62,15 +71,15 @@ class _LibraryState extends State<LibraryScreen> {
               Expanded(
                 child: IgnorePointer(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(watching ? (episode != null ? 'Next up, ${episodeName(episode)}' : 'Watching') : 'On your wishlist', maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(13, color: C.ink2, w: FontWeight.w500)),
+                    Text(watching ? (episode != null ? 'Next: ${episodeName(episode)}' : 'Watching') : 'On your wishlist', maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(13, color: C.ink2, w: FontWeight.w500)),
                     Text(m.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: ts(m.title.length > 18 ? 19 : 24, w: FontWeight.w700, ls: -0.6, h: 1.2)),
                   ]),
                 ),
               ),
               const SizedBox(width: 10),
               Bounce(
-                label: episode != null ? 'Seen ${episodeName(episode)}' : 'Mark ${m.title} as watched',
-                onTap: () => episode != null ? seenNext(context, m, episode) : markWatched(context, m),
+                label: episode != null ? 'Mark ${episodeName(episode)} as seen' : 'Mark ${m.title} as watched',
+                onTap: () => episode != null ? markEpisodes(context, m, [episode], true) : markWatched(context, m),
                 child: Container(
                   constraints: const BoxConstraints(minHeight: 46),
                   padding: const EdgeInsets.fromLTRB(12, 8, 16, 8),
@@ -78,7 +87,7 @@ class _LibraryState extends State<LibraryScreen> {
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
                     const Icon(Icons.check_rounded, size: 20, color: C.onGold),
                     const SizedBox(width: 5),
-                    Text('Seen it', textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.3), style: ts(14, color: C.onGold, w: FontWeight.w600)),
+                    Text('Mark seen', textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.3), style: ts(14, color: C.onGold, w: FontWeight.w600)),
                   ]),
                 ),
               ),
@@ -127,56 +136,48 @@ class _LibraryState extends State<LibraryScreen> {
       );
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-        listenable: store,
-        builder: (context, _) {
-          final all = store.items;
-          if (all.isEmpty) {
-            return BlurPage('Library', onRefresh: store.load, slivers: [
-              if (store.loading)
-                const SkeletonGrid()
-              else if (store.error != null)
-                SliverToBoxAdapter(child: EmptyState(Icons.wifi_off_rounded, 'Can’t load your library', store.error!, action: PrimaryButton('Try again', height: 50, fontSize: 15, weight: FontWeight.w600, onTap: store.load)))
-              else
-                SliverToBoxAdapter(
-                    child: EmptyState(Icons.movie_filter_outlined, 'Your library is empty', 'Find something you’ve seen or want to see, and add it.',
-                        action: PrimaryButton('Discover titles', height: 50, fontSize: 15, weight: FontWeight.w600, onTap: () => goToTab(context, 1)))),
-            ]);
-          }
-          final next = _upNext, i = next.isEmpty ? 0 : at.clamp(0, next.length - 1);
-          final watched = store.recentlyWatched;
-          final watching = all.where((m) => m.status == WatchStatus.watching).toList();
-          final wish = all.where((m) => m.status == WatchStatus.wishlist).toList();
-          final best = const LibraryQuery(sort: SortBy.rating).apply(all.where((m) => m.rating != null).toList());
-          final shows = all.where((m) => m.isTv).toList(), horror = all.where((m) => m.horror).toList();
-          var n = 1;
-          return BlurPage(
-            'Library',
-            glow: next.isEmpty ? watched.firstOrNull?.posterUrl : next[i].posterUrl,
-            onRefresh: store.load,
-            actions: [
-              GlassButton(Icons.search_rounded, 'Search your titles', () => _all(const LibraryQuery(), search: true)),
-              GlassButton(Icons.grid_view_rounded, 'All titles', () => _all(const LibraryQuery())),
-            ],
-            slivers: [
-              if (next.isNotEmpty)
-                SliverToBoxAdapter(
-                  child: Entrance(
-                    child: SizedBox(
-                      height: 190 + MediaQuery.textScalerOf(context).scale(22),
-                      child: PageView.builder(controller: pages, clipBehavior: Clip.none, itemCount: next.length, onPageChanged: (v) => setState(() => at = v), itemBuilder: (_, k) => _nextCard(next[k])),
-                    ),
-                  ),
+  Widget build(BuildContext context) => StoreBuilder((context) {
+        final all = store.items;
+        if (all.isEmpty) {
+          return BlurPage('Library', onRefresh: store.load, slivers: [
+            if (store.loading) const SkeletonGrid() else if (store.error != null) SliverToBoxAdapter(child: EmptyState(Icons.wifi_off_rounded, 'Can’t load your library', store.error!, action: PrimaryButton('Try again', height: 50, fontSize: 15, onTap: store.load))) else SliverToBoxAdapter(child: EmptyState(Icons.movie_filter_outlined, 'Your library is empty', 'Find something you’ve seen or want to see, and add it.', action: PrimaryButton('Discover titles', height: 50, fontSize: 15, onTap: () => goToTab(context, 1)))),
+          ]);
+        }
+        next = _upNext;
+        final watched = store.recentlyWatched;
+        final watching = all.where((m) => m.status == WatchStatus.watching).toList();
+        final wish = all.where((m) => m.status == WatchStatus.wishlist).toList();
+        final best = const LibraryQuery(sort: SortBy.rating).apply(all.where((m) => m.rating != null).toList());
+        final shows = all.where((m) => m.isTv).length, horror = all.where((m) => m.horror).length;
+        final page = at.value.clamp(0, next.isEmpty ? 0 : next.length - 1);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _turned(page);
+        });
+        var n = 1;
+        return BlurPage(
+          'Library',
+          glowOf: glow,
+          onRefresh: store.load,
+          actions: [GlassButton(Icons.search_rounded, 'Search your titles', () => _all(const LibraryQuery(), search: true))],
+          slivers: [
+            if (next.isNotEmpty)
+              SliverToBoxAdapter(
+                child: SizedBox(
+                  height: 190 + MediaQuery.textScalerOf(context).scale(22),
+                  child: PageView.builder(controller: pages, clipBehavior: Clip.none, itemCount: next.length, onPageChanged: _turned, itemBuilder: (_, k) => RepaintBoundary(child: _nextCard(next[k]))),
                 ),
-              if (next.length > 1)
-                SliverToBoxAdapter(
-                  child: ExcludeSemantics(
-                    child: Padding(
-                      padding: const EdgeInsets.only(top: 12),
-                      child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              ),
+            if (next.length > 1)
+              SliverToBoxAdapter(
+                child: ExcludeSemantics(
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: ValueListenableBuilder(
+                      valueListenable: at,
+                      builder: (_, i, __) => Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                         for (var k = 0; k < next.length; k++)
                           AnimatedContainer(
-                            duration: const Duration(milliseconds: 260),
+                            duration: const Duration(milliseconds: 200),
                             curve: Curves.easeOut,
                             margin: const EdgeInsets.symmetric(horizontal: 3),
                             width: k == i ? 18 : 6,
@@ -187,17 +188,31 @@ class _LibraryState extends State<LibraryScreen> {
                     ),
                   ),
                 ),
-              // One show is already the card at the top.
-              if (watching.length > 1) _rail('Watching', watching.length, watching, const LibraryQuery(status: WatchStatus.watching), n++),
-              if (watched.isNotEmpty) _rail('Recently watched', watched.length, watched, const LibraryQuery(status: WatchStatus.watched), n++),
-              if (wish.isNotEmpty) _rail('Wishlist', wish.length, wish, const LibraryQuery(status: WatchStatus.wishlist), n++),
-              if (best.isNotEmpty) _rail('Your top rated', best.length, best, const LibraryQuery(sort: SortBy.rating), n++),
-              if (shows.isNotEmpty) _rail('TV shows', shows.length, shows, const LibraryQuery(type: MediaType.tv), n++),
-              if (horror.isNotEmpty) _rail('Horror', horror.length, horror, const LibraryQuery(horror: true), n++),
-            ],
-          );
-        },
-      );
+              ),
+            SliverToBoxAdapter(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(20, 18, 12, 0),
+                child: Row(children: [
+                  for (final (label, count, q) in [
+                    ('All', all.length, const LibraryQuery()),
+                    ('Watched', watched.length, const LibraryQuery(status: WatchStatus.watched)),
+                    ('Wishlist', wish.length, const LibraryQuery(status: WatchStatus.wishlist)),
+                    ('TV shows', shows, const LibraryQuery(type: MediaType.tv)),
+                    ('Horror', horror, const LibraryQuery(horror: true)),
+                  ])
+                    if (count > 0) Padding(padding: const EdgeInsets.only(right: 8), child: ChipPill('$label  $count', false, () => _all(q))),
+                ]),
+              ),
+            ),
+            // One show is already the card at the top.
+            if (watching.length > 1) _rail('Watching', watching.length, watching, const LibraryQuery(status: WatchStatus.watching), n++),
+            if (wish.isNotEmpty) _rail('Wishlist', wish.length, wish, const LibraryQuery(status: WatchStatus.wishlist), n++),
+            if (watched.isNotEmpty) _rail('Recently watched', watched.length, watched, const LibraryQuery(status: WatchStatus.watched), n++),
+            if (best.isNotEmpty) _rail('Your top rated', best.length, best, const LibraryQuery(sort: SortBy.rating), n++),
+          ],
+        );
+      });
 }
 
 class AllTitlesScreen extends StatefulWidget {
@@ -221,9 +236,8 @@ class _AllTitlesState extends State<AllTitlesScreen> {
   Widget build(BuildContext context) => Recede(
         child: Scaffold(
           backgroundColor: C.bg,
-          body: ListenableBuilder(
-            listenable: store,
-            builder: (context, _) {
+          body: BackdropGroup(
+            child: StoreBuilder((context) {
               final list = q.apply(store.items), base = store.items.where(q.matches).toList();
               return BlurPage(
                 'All titles',
@@ -255,10 +269,11 @@ class _AllTitlesState extends State<AllTitlesScreen> {
                   if (list.isEmpty)
                     SliverToBoxAdapter(
                       child: EmptyState(Icons.search_off_rounded, 'Nothing matches', 'Try another word or fewer filters.',
-                          action: OutlineBtn('Clear everything', onTap: () => setState(() {
-                                text.clear();
-                                q = const LibraryQuery();
-                              }))),
+                          action: OutlineBtn('Clear everything',
+                              onTap: () => setState(() {
+                                    text.clear();
+                                    q = const LibraryQuery();
+                                  }))),
                     )
                   else
                     SliverPadding(
@@ -267,7 +282,7 @@ class _AllTitlesState extends State<AllTitlesScreen> {
                     ),
                 ],
               );
-            },
+            }),
           ),
         ),
       );
@@ -307,7 +322,7 @@ class _FilterState extends State<_FilterSheet> {
         ChipPill('Horror only', q.horror, () => _set(q.copyWith(horror: !q.horror))),
       ]),
       if (genres.isNotEmpty) _group('Genre', [for (final g in genres) ChipPill(g, q.genre == g, () => _set(q.copyWith(genre: () => q.genre == g ? null : g)))]),
-      PrimaryButton(n == 1 ? 'Show 1 title' : 'Show $n titles', weight: FontWeight.w600, onTap: () => Navigator.pop(context)),
+      PrimaryButton(n == 1 ? 'Show 1 title' : 'Show $n titles', onTap: () => Navigator.pop(context)),
       if (q.filtered) ...[const SizedBox(height: 8), OutlineBtn('Reset', onTap: () => _set(LibraryQuery(text: q.text, status: q.status)))],
     ]);
   }

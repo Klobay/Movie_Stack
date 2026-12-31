@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moviestack/models.dart';
 import 'package:moviestack/services.dart';
@@ -126,10 +128,10 @@ void main() {
     await open();
     s.add(dark);
     expect(s.next(dark), (1, 1));
-    expect(s.setEpisodes(dark, [(1, 1)], true), isFalse);
+    expect(s.setEpisodes(dark, [(1, 1)], true).done, isFalse);
     expect(s.find(dark)!.status, WatchStatus.watching);
     expect(s.next(dark), (1, 2));
-    expect(s.setEpisodes(dark, [(1, 2), (2, 1)], true), isTrue);
+    expect(s.setEpisodes(dark, [(1, 2), (2, 1)], true).done, isTrue);
     expect(s.find(dark)!.status, WatchStatus.watched);
     expect(s.next(dark), isNull);
     expect(s.watches(dark), hasLength(1));
@@ -157,6 +159,49 @@ void main() {
     await s.settled;
     expect(s.find(titanic), isNull);
     expect(server.tables['user_titles'], hasLength(1));
+  });
+
+  test('undoing an episode puts back the status, and only that episode', () async {
+    await open();
+    s.add(dark);
+    s.setEpisodes(dark, [(1, 1)], true);
+    s.setEpisodes(dark, [(1, 1), (1, 2), (2, 1)], true).undo();
+    expect(s.seen(dark), {(1, 1)});
+    expect(s.find(dark)!.status, WatchStatus.watching);
+    expect(s.watches(dark), isEmpty);
+    await s.settled;
+    expect(server.tables['episode_watches'], hasLength(1));
+  });
+
+  test('unsent changes from version 2.0.0 are still sent', () async {
+    server.title(597);
+    SharedPreferences.setMockInitialValues({
+      'library:u1': jsonEncode({
+        'items': [titanic.copyWith(status: WatchStatus.watched, rating: 9).toCache('u1')],
+        'episodes': <String, Object>{},
+        'log': <Object>[],
+        'queue': [
+          {'type': 'movie', 'id': 597, 'op': 'set', 'set': {'personal_rating': 9}}
+        ],
+      })
+    });
+    await open();
+    expect(server.row(597)['personal_rating'], 9);
+    expect(s.queue, isEmpty);
+  });
+
+  test('background lookups do not redraw the screens for every title', () async {
+    for (var i = 0; i < 30; i++) {
+      server
+        ..title(100 + i)
+        ..tmdb['movie/${100 + i}'] = {'id': 100 + i, 'title': 'T', 'runtime': 100};
+    }
+    await open();
+    var redraws = 0;
+    s.addListener(() => redraws++);
+    await Future<void>.delayed(const Duration(milliseconds: 3400));
+    expect(s.items.every((m) => m.runtime == 100), isTrue);
+    expect(redraws, lessThan(4));
   });
 
   test('removing a title removes its episodes and dates', () async {
@@ -195,10 +240,11 @@ void main() {
 
   test('last watched comes first', () async {
     await open();
-    s.markWatched(titanic, on: DateTime(2020));
-    s.markWatched(const Media(tmdbId: 2, title: 'Two'), on: DateTime(2021));
+    s.markWatched(titanic);
+    s.markWatched(const Media(tmdbId: 2, title: 'Two'));
+    s.addWatch(const Media(tmdbId: 2, title: 'Two'), DateTime(2090));
     expect(s.recentlyWatched.map((m) => m.title), ['Two', 'Titanic']);
-    s.addWatch(titanic, DateTime(2022));
+    s.addWatch(titanic, DateTime(2091));
     expect(s.recentlyWatched.map((m) => m.title), ['Titanic', 'Two']);
   });
 
@@ -207,9 +253,7 @@ void main() {
       ..title(597)
       ..tmdb['movie/597'] = {'id': 597, 'title': 'Titanic', 'runtime': 194, 'genres': [{'id': 27, 'name': 'Horror'}]};
     await open();
-    for (var i = 0; i < 50 && s.find(titanic)?.runtime == null; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
+    await Future<void>.delayed(const Duration(milliseconds: 3200));
     await s.settled;
     expect(s.find(titanic)!.runtime, 194);
     expect(server.row(597)['is_horror'], isTrue);

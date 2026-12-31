@@ -9,6 +9,7 @@ import 'package:moviestack/library_screen.dart';
 import 'package:moviestack/main.dart';
 import 'package:moviestack/models.dart';
 import 'package:moviestack/motion.dart';
+import 'package:moviestack/profile_screen.dart';
 import 'package:moviestack/services.dart';
 import 'package:moviestack/store.dart';
 import 'package:moviestack/title_screen.dart';
@@ -105,17 +106,22 @@ void main() {
 
   testWidgets('seeing an episode from the library moves the show on', (t) async {
     await start(t);
-    expect(find.text('Next up, S1 E1'), findsOneWidget);
-    await t.tap(find.bySemanticsLabel('Seen S1 E1'));
+    expect(find.text('Next: S1 E1'), findsOneWidget);
+    await t.tap(find.bySemanticsLabel('Mark S1 E1 as seen'));
     await settle(t);
-    expect(find.text('Next up, S1 E2'), findsOneWidget);
+    expect(find.text('Next: S1 E2'), findsOneWidget);
+    expect(find.text('S1 E1 marked as seen'), findsOneWidget);
     expect(server.tables['episode_watches'], hasLength(1));
+    await t.tap(find.text('Undo'));
+    await settle(t);
+    expect(find.text('Next: S1 E1'), findsOneWidget);
+    expect(server.tables['episode_watches'], isEmpty);
     await stop(t);
   });
 
   testWidgets('holding a poster marks it watched without opening it', (t) async {
     await start(t);
-    await t.scrollUntilVisible(find.bySemanticsLabel('Heat, Wishlist'), 200, scrollable: find.byType(Scrollable).first);
+    await t.scrollUntilVisible(find.bySemanticsLabel('Heat, Wishlist'), 120, scrollable: find.byType(Scrollable).first);
     await t.drag(find.byType(CustomScrollView).first, const Offset(0, -150));
     await settle(t, 3);
     await t.longPress(find.bySemanticsLabel('Heat, Wishlist').first);
@@ -152,7 +158,7 @@ void main() {
 
   testWidgets('rating something unwatched marks it watched, from the menu', (t) async {
     await start(t);
-    await t.scrollUntilVisible(find.bySemanticsLabel('Heat, Wishlist'), 200, scrollable: find.byType(Scrollable).first);
+    await t.scrollUntilVisible(find.bySemanticsLabel('Heat, Wishlist'), 120, scrollable: find.byType(Scrollable).first);
     await t.drag(find.byType(CustomScrollView).first, const Offset(0, -150));
     await settle(t, 3);
     await t.longPress(find.bySemanticsLabel('Heat, Wishlist').first);
@@ -166,10 +172,50 @@ void main() {
     await stop(t);
   });
 
+  testWidgets('one tap marks an episode, another takes it back', (t) async {
+    await start(t);
+    await t.tap(find.bySemanticsLabel('Open Dark'));
+    await settle(t);
+    await t.ensureVisible(find.bySemanticsLabel('Episode 2, not seen'));
+    await settle(t, 2);
+    await t.tap(find.bySemanticsLabel('Episode 2, not seen'));
+    await settle(t);
+    expect(find.text('1 of 3 seen'), findsOneWidget);
+    await t.tap(find.bySemanticsLabel('Episode 2, seen'));
+    await settle(t);
+    expect(find.text('0 of 3 seen'), findsOneWidget);
+    await t.tap(find.text('Mark all of season 1 as seen'));
+    await settle(t);
+    expect(find.text('All seen'), findsOneWidget);
+    expect(server.row(2)['status'], 'watched');
+    await stop(t);
+  });
+
+  testWidgets('the keyboard stays closed when coming back from a title', (t) async {
+    server.tmdb['search/multi'] = server.tmdb['trending/all/week']!;
+    await start(t);
+    await t.tap(find.bySemanticsLabel('Discover'));
+    await settle(t);
+    await t.tap(find.byType(SearchBox));
+    await t.enterText(find.byType(TextField), 'trend');
+    await settle(t);
+    expect(t.testTextInput.isVisible, isTrue);
+    await t.tap(find.bySemanticsLabel('Trend 10'));
+    await settle(t);
+    expect(t.testTextInput.isVisible, isFalse);
+    await t.tap(find.bySemanticsLabel('Back'));
+    await settle(t);
+    expect(find.byType(TitleScreen), findsNothing);
+    expect(t.testTextInput.isVisible, isFalse);
+    await stop(t);
+  });
+
   testWidgets('the title page lists legal places to watch', (t) async {
     await start(t);
     await t.tap(find.bySemanticsLabel('Open Dark'));
     await settle(t);
+    await t.tap(find.text('Where to watch'));
+    await settle(t, 8);
     expect(find.text('Netflix'), findsOneWidget);
     expect(find.text('Availability by JustWatch'), findsOneWidget);
     await stop(t);
@@ -201,10 +247,11 @@ void main() {
       for (final page in <Widget>[
         TitleScreen(store.items.firstWhere((m) => m.isTv), heroTag: 'x'),
         const AllTitlesScreen(LibraryQuery()),
-        const Ambient(child: LoginScreen()),
-        const Ambient(child: SignupScreen()),
-        const Ambient(child: WelcomeScreen()),
-        Ambient(child: NewPasswordScreen(onDone: () {})),
+        const AuthScreen(),
+        const AuthScreen(signUp: true),
+        const WelcomeScreen(),
+        NewPasswordScreen(onDone: () {}),
+        const EditProfileScreen({'nickname': 'Aa', 'email': 'someone@example.com'}),
       ]) {
         n.push(titleRoute<void>(page));
         await settle(t, 8);
@@ -212,7 +259,7 @@ void main() {
         n.pop();
         await settle(t, 6);
       }
-      for (final sheet in <Widget>[RateSheet(store.items.first), HistorySheet(store.items.first), NoteSheet(store.items.first)]) {
+      for (final sheet in <Widget>[RateSheet(store.items.first), NoteSheet(store.items.first)]) {
         n.push(SheetRoute<void>((_) => sheet));
         await settle(t, 6);
         n.pop();

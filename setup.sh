@@ -10,7 +10,7 @@ flt='<intent-filter><action android:name="android.intent.action.VIEW"/><category
 s=s.replace('</activity>',flt,1)
 if 'permission.INTERNET' not in s: s=s.replace('<application','<uses-permission android:name="android.permission.INTERNET"/><application',1)
 import re
-s=re.sub(r'android:label="[^"]*"','android:label="Movie Stack"',s,1)
+s=re.sub(r'android:label="[^"]*"','android:label="MovieStack"',s,1)
 open(p,'w').write(s)
 PY
 fi

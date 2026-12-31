@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The logo, sized for the launcher icon. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.24038"
+        android:scaleY="0.24038"
+        android:translateX="23.231"
+        android:translateY="23.231">
+        <path
+            android:fillColor="#F4B942"
+            android:pathData="M24.00 56.00 A12 12 0 0 1 36.00 44.00 L58.00 44.00 A12 12 0 0 1 70.00 56.00 L70.00 200.00 A12 12 0 0 1 58.00 212.00 L36.00 212.00 A12 12 0 0 1 24.00 200.00Z M186.00 56.00 A12 12 0 0 1 198.00 44.00 L220.00 44.00 A12 12 0 0 1 232.00 56.00 L232.00 200.00 A12 12 0 0 1 220.00 212.00 L198.00 212.00 A12 12 0 0 1 186.00 200.00Z M85.31 55.38 A8 8 0 0 1 92.56 44.00 L163.44 44.00 A8 8 0 0 1 170.69 55.38 L137.06 127.50 A10 10 0 0 1 118.94 127.50Z" />
+    </group>
+</vector>

@@ -20,6 +20,9 @@ class Shell extends StatefulWidget {
 
 class _ShellState extends State<Shell> {
   int i = 0;
+
+  /// Tabs are built the first time they are opened.
+  final opened = {0};
   DateTime loaded = DateTime.now();
   late final AppLifecycleListener life;
 
@@ -27,12 +30,14 @@ class _ShellState extends State<Shell> {
   void initState() {
     super.initState();
     unawaited(store.load());
-    life = AppLifecycleListener(onResume: () {
-      final now = DateTime.now();
-      if (store.queue.isEmpty && now.difference(loaded).inMinutes < 5) return;
-      loaded = now;
-      unawaited(store.load());
-    });
+    life = AppLifecycleListener(
+        onPause: () => unawaited(store.saveNow()),
+        onResume: () {
+          final now = DateTime.now();
+          if (store.queue.isEmpty && now.difference(loaded).inMinutes < 5) return;
+          loaded = now;
+          unawaited(store.load());
+        });
   }
 
   @override
@@ -44,7 +49,10 @@ class _ShellState extends State<Shell> {
   void go(int v) {
     if (v == i) return;
     HapticFeedback.selectionClick();
-    setState(() => i = v);
+    setState(() {
+      i = v;
+      opened.add(v);
+    });
   }
 
   @override
@@ -56,27 +64,29 @@ class _ShellState extends State<Shell> {
         if (!didPop) setState(() => i = 0);
       },
       child: Recede(
-        child: Scaffold(
-          backgroundColor: C.bg,
-          extendBody: true,
-          body: Stack(fit: StackFit.expand, children: [
-            for (var k = 0; k < tabs.length; k++)
-              Offstage(
-                offstage: k != i,
-                child: TickerMode(
-                  enabled: k == i,
-                  child: HeroMode(
+        child: BackdropGroup(
+          child: Scaffold(
+            backgroundColor: C.bg,
+            extendBody: true,
+            body: Stack(fit: StackFit.expand, children: [
+              for (final k in opened)
+                Offstage(
+                  key: ValueKey(k),
+                  offstage: k != i,
+                  child: TickerMode(
                     enabled: k == i,
-                    child: AnimatedOpacity(
-                      opacity: k == i ? 1 : 0,
-                      duration: const Duration(milliseconds: 260),
-                      child: AnimatedScale(scale: k == i ? 1 : 0.97, duration: const Duration(milliseconds: 300), curve: Curves.easeOutCubic, child: tabs[k]),
+                    child: ExcludeFocus(
+                      excluding: k != i,
+                      child: HeroMode(
+                        enabled: k == i,
+                        child: AnimatedOpacity(opacity: k == i ? 1 : 0.2, duration: Duration(milliseconds: k == i ? 180 : 0), curve: Curves.easeOut, child: RepaintBoundary(child: tabs[k])),
+                      ),
                     ),
                   ),
                 ),
-              ),
-          ]),
-          bottomNavigationBar: GlassNav(i, go),
+            ]),
+            bottomNavigationBar: GlassNav(i, go),
+          ),
         ),
       ),
     );
@@ -103,14 +113,13 @@ class GlassNav extends StatelessWidget {
             decoration: BoxDecoration(borderRadius: BorderRadius.circular(34), boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 28, offset: Offset(0, 10))]),
             child: Glass(
               radius: 34,
-              blur: 26,
               child: Padding(
                 padding: const EdgeInsets.all(5),
                 child: SizedBox(
                   height: 58,
                   child: Stack(children: [
                     AnimatedAlign(
-                      duration: const Duration(milliseconds: 320),
+                      duration: const Duration(milliseconds: 220),
                       curve: Curves.easeOutCubic,
                       alignment: Alignment(index - 1.0, 0),
                       child: FractionallySizedBox(widthFactor: 1 / 3, heightFactor: 1, child: DecoratedBox(decoration: BoxDecoration(color: const Color(0x21FFFFFF), borderRadius: BorderRadius.circular(29)))),

@@ -38,7 +38,7 @@ class _BounceState extends State<Bounce> {
           onTapCancel: () => _set(false),
           onTap: widget.onTap,
           onLongPress: widget.onLongPress,
-          child: AnimatedScale(scale: down ? 0.95 : 1, duration: const Duration(milliseconds: 140), curve: Curves.easeOut, child: widget.child),
+          child: AnimatedScale(scale: down ? 0.96 : 1, duration: const Duration(milliseconds: 110), curve: Curves.easeOut, child: widget.child),
         ),
       );
 }
@@ -52,9 +52,9 @@ class Entrance extends StatefulWidget {
 }
 
 class _EntranceState extends State<Entrance> with SingleTickerProviderStateMixin {
-  late final int total = 420 + widget.index * 50;
+  late final int total = 300 + widget.index * 45;
   late final AnimationController c = AnimationController(vsync: this, duration: Duration(milliseconds: total));
-  late final Animation<double> a = CurvedAnimation(parent: c, curve: Interval(widget.index * 50 / total, 1, curve: Curves.easeOutCubic));
+  late final Animation<double> a = CurvedAnimation(parent: c, curve: Interval(widget.index * 45 / total, 1, curve: Curves.easeOutCubic));
 
   @override
   void initState() {
@@ -76,109 +76,16 @@ class _EntranceState extends State<Entrance> with SingleTickerProviderStateMixin
   Widget build(BuildContext context) => AnimatedBuilder(
         animation: a,
         child: widget.child,
-        builder: (_, child) => Opacity(opacity: a.value, child: Transform.translate(offset: Offset(0, (1 - a.value) * 40), child: child)),
+        builder: (_, child) => Opacity(opacity: a.value, child: Transform.translate(offset: Offset(0, (1 - a.value) * 18), child: child)),
       );
-}
-
-/// The still gold and crimson glow behind the login screens.
-class Ambient extends StatelessWidget {
-  final Widget child;
-  const Ambient({super.key, required this.child});
-  @override
-  Widget build(BuildContext context) => CustomPaint(painter: const _GlowPainter(), child: RepaintBoundary(child: child));
-}
-
-class _GlowPainter extends CustomPainter {
-  const _GlowPainter();
-
-  @override
-  void paint(Canvas canvas, Size s) {
-    final all = Offset.zero & s, w = s.width, h = s.height;
-    canvas.drawRect(all, Paint()..color = C.bg);
-    void glow(Offset center, double radius, Color color) =>
-        canvas.drawRect(all, Paint()..shader = RadialGradient(colors: [color, color.withValues(alpha: 0)]).createShader(Rect.fromCircle(center: center, radius: radius)));
-    glow(Offset(w * 0.375, h * 0.37), w * 0.52, C.gold.withValues(alpha: 0.10));
-    glow(Offset(w * 0.785, h * 0.54), w * 0.5, C.crimson.withValues(alpha: 0.085));
-    glow(Offset(w * 0.5, h * 1.01), w * 0.7, C.gold.withValues(alpha: 0.05));
-  }
-
-  @override
-  bool shouldRepaint(_GlowPainter o) => false;
-}
-
-class StackMark extends StatelessWidget {
-  final double width, height;
-  const StackMark({super.key, this.width = 25, this.height = 28});
-  @override
-  Widget build(BuildContext context) => CustomPaint(size: Size(width, height), painter: _MarkPainter());
-}
-
-class _MarkPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size s) {
-    final w = s.width, h = s.height;
-    void layer(double top, double alpha) {
-      final p = Path()
-        ..moveTo(w / 2, top)
-        ..lineTo(w - 1, top + h * 0.18)
-        ..lineTo(w / 2, top + h * 0.36)
-        ..lineTo(1, top + h * 0.18)
-        ..close();
-      canvas.drawPath(
-          p,
-          Paint()
-            ..color = C.gold.withValues(alpha: alpha)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 2
-            ..strokeJoin = StrokeJoin.round);
-    }
-
-    layer(h * 0.56, 0.45);
-    layer(h * 0.28, 0.75);
-    layer(0, 1);
-  }
-
-  @override
-  bool shouldRepaint(_MarkPainter o) => false;
-}
-
-class BrandBar extends StatelessWidget {
-  final double height;
-  const BrandBar({super.key, this.height = 64});
-  @override
-  Widget build(BuildContext context) => ConstrainedBox(
-        constraints: BoxConstraints(minHeight: height),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 28),
-          child: Row(children: [const StackMark(), const SizedBox(width: 10), Flexible(child: Text('MovieStack', maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(19, ls: -0.6)))]),
-        ),
-      );
-}
-
-class ScreenTitle extends StatelessWidget {
-  final String text;
-  const ScreenTitle(this.text, {super.key});
-  @override
-  Widget build(BuildContext context) => Text(text, style: ts(32, w: FontWeight.w700, ls: -1, h: 1.2));
-}
-
-class SectionLabel extends StatelessWidget {
-  final String text;
-  const SectionLabel(this.text, {super.key});
-  @override
-  Widget build(BuildContext context) => Text(text.toUpperCase(), style: ts(10, color: C.muted, w: FontWeight.w600, ls: 1.5, h: 1.4));
 }
 
 class PrimaryButton extends StatelessWidget {
   final String label;
   final VoidCallback? onTap;
   final bool busy;
-  final Color color;
   final double height, fontSize;
-  final FontWeight weight;
-  final IconData? trailing;
-  const PrimaryButton(this.label,
-      {super.key, this.onTap, this.busy = false, this.color = C.gold, this.height = 56, this.fontSize = 16, this.weight = FontWeight.w700, this.trailing});
+  const PrimaryButton(this.label, {super.key, this.onTap, this.busy = false, this.height = 56, this.fontSize = 16});
 
   @override
   Widget build(BuildContext context) => Bounce(
@@ -187,14 +94,14 @@ class PrimaryButton extends StatelessWidget {
           width: double.infinity,
           constraints: BoxConstraints(minHeight: height),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(18)),
-          child: Stack(alignment: Alignment.center, children: [
-            if (busy)
-              const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: C.onGold))
-            else
-              Text(label, textAlign: TextAlign.center, style: ts(fontSize, color: C.onGold, w: weight)),
-            if (trailing != null && !busy) Positioned(right: 21, child: Icon(trailing, size: 19, color: C.onGold)),
-          ]),
+          decoration: BoxDecoration(color: C.gold, borderRadius: BorderRadius.circular(18)),
+          child: Center(
+            heightFactor: 1,
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 180),
+              child: busy ? const SizedBox(height: 22, width: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: C.onGold)) : Text(label, key: ValueKey(label), textAlign: TextAlign.center, style: ts(fontSize, color: C.onGold, w: FontWeight.w600)),
+            ),
+          ),
         ),
       );
 }
@@ -207,19 +114,7 @@ class OutlineBtn extends StatelessWidget {
   final Color color, border, background;
   final double height, radius, fontSize, iconSize;
   final FontWeight weight;
-  const OutlineBtn(this.label,
-      {super.key,
-      this.onTap,
-      this.icon,
-      this.leading,
-      this.color = C.ink,
-      this.border = C.line,
-      this.background = Colors.transparent,
-      this.height = 48,
-      this.radius = 14,
-      this.fontSize = 14,
-      this.iconSize = 17,
-      this.weight = FontWeight.w500});
+  const OutlineBtn(this.label, {super.key, this.onTap, this.icon, this.leading, this.color = C.ink, this.border = C.line, this.background = Colors.transparent, this.height = 48, this.radius = 14, this.fontSize = 14, this.iconSize = 17, this.weight = FontWeight.w500});
 
   @override
   Widget build(BuildContext context) => Bounce(
@@ -241,28 +136,24 @@ class OutlineBtn extends StatelessWidget {
       );
 }
 
+/// A labelled field. What is wrong with it shows right underneath.
 class FormBox extends StatefulWidget {
-  final String label, hint;
+  final String label;
   final TextEditingController controller;
   final bool obscure, readOnly;
   final TextInputType? keyboardType;
   final TextInputAction action;
   final ValueChanged<String>? onSubmitted;
-  final double labelSize;
-  const FormBox(this.label, this.hint, this.controller,
-      {super.key, this.obscure = false, this.readOnly = false, this.keyboardType, this.action = TextInputAction.next, this.onSubmitted, this.labelSize = 14});
+  final String? error;
+  final Iterable<String>? autofill;
+  const FormBox(this.label, this.controller, {super.key, this.obscure = false, this.readOnly = false, this.keyboardType, this.action = TextInputAction.next, this.onSubmitted, this.error, this.autofill});
   @override
   State<FormBox> createState() => _FormBoxState();
 }
 
 class _FormBoxState extends State<FormBox> {
   final focus = FocusNode();
-  bool focused = false;
-  @override
-  void initState() {
-    super.initState();
-    focus.addListener(() => setState(() => focused = focus.hasFocus));
-  }
+  late bool hidden = widget.obscure;
 
   @override
   void dispose() {
@@ -271,27 +162,51 @@ class _FormBoxState extends State<FormBox> {
   }
 
   @override
-  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(widget.label, style: ts(widget.labelSize, w: FontWeight.w500)),
-        const SizedBox(height: 10),
-        AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          constraints: const BoxConstraints(minHeight: 56),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          alignment: Alignment.centerLeft,
-          decoration: BoxDecoration(color: C.card, borderRadius: BorderRadius.circular(14), border: Border.all(color: focused ? C.gold : C.line)),
-          child: TextField(
-            controller: widget.controller,
-            focusNode: focus,
-            obscureText: widget.obscure,
-            readOnly: widget.readOnly,
-            keyboardType: widget.keyboardType,
-            textInputAction: widget.action,
-            onSubmitted: widget.onSubmitted,
-            cursorColor: C.gold,
-            style: ts(15),
-            decoration: InputDecoration.collapsed(hintText: widget.hint, hintStyle: ts(15, color: C.muted)),
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(widget.label, style: ts(14, w: FontWeight.w500, color: C.ink2)),
+        const SizedBox(height: 8),
+        ListenableBuilder(
+          listenable: focus,
+          builder: (_, field) => AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            constraints: const BoxConstraints(minHeight: 56),
+            padding: EdgeInsets.only(left: 18, right: widget.obscure ? 4 : 18),
+            decoration: BoxDecoration(
+              color: focus.hasFocus ? const Color(0x24FFFFFF) : const Color(0x17FFFFFF),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(width: 1.5, color: widget.error != null ? C.danger : (focus.hasFocus ? C.gold : Colors.transparent)),
+            ),
+            child: field,
           ),
+          child: Row(children: [
+            Expanded(
+              child: TextField(
+                controller: widget.controller,
+                focusNode: focus,
+                obscureText: hidden,
+                readOnly: widget.readOnly,
+                keyboardType: widget.keyboardType,
+                autofillHints: widget.autofill,
+                textInputAction: widget.action,
+                onSubmitted: widget.onSubmitted,
+                cursorColor: C.gold,
+                style: ts(16, color: widget.readOnly ? C.muted : C.ink),
+                decoration: const InputDecoration.collapsed(hintText: null).copyWith(contentPadding: const EdgeInsets.symmetric(vertical: 14)),
+              ),
+            ),
+            if (widget.obscure)
+              IconButton(
+                tooltip: hidden ? 'Show password' : 'Hide password',
+                onPressed: () => setState(() => hidden = !hidden),
+                icon: Icon(hidden ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 21, color: C.ink2),
+              ),
+          ]),
+        ),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topLeft,
+          child: widget.error == null ? const SizedBox(width: double.infinity) : Padding(padding: const EdgeInsets.only(top: 7), child: Text(widget.error!, style: ts(13.5, color: C.danger, h: 1.35))),
         ),
       ]);
 }
@@ -345,6 +260,9 @@ class _SearchBoxState extends State<SearchBox> {
               onSubmitted: widget.onSubmitted,
               cursorColor: C.gold,
               autofocus: widget.autofocus,
+              // Leaving the field for anything else lets go of it. Otherwise Flutter hands it the
+              // focus back when a closed screen uncovers it, and the keyboard opens by itself.
+              onTapOutside: (_) => focus.unfocus(),
               style: ts(16),
               decoration: InputDecoration.collapsed(hintText: widget.hint, hintStyle: ts(16, color: C.ink2)),
             ),
@@ -393,7 +311,10 @@ class Cover extends StatelessWidget {
   final double radius;
   final int px;
   final Alignment alignment;
-  const Cover(this.url, {super.key, this.radius = 14, this.px = 342, this.alignment = const Alignment(0, -0.5)});
+
+  /// Shown until the picture is there.
+  final Color holdColor;
+  const Cover(this.url, {super.key, this.holdColor = C.card, this.radius = 14, this.px = 342, this.alignment = const Alignment(0, -0.5)});
   @override
   Widget build(BuildContext context) {
     const placeholder = ColoredBox(color: C.card, child: Center(child: Icon(Icons.movie_outlined, color: C.muted, size: 30)));
@@ -402,7 +323,7 @@ class Cover extends StatelessWidget {
       child: url == null || url!.isEmpty
           ? placeholder
           : Image(
-              image: posterProvider(url!, px),
+              image: posterImage(url!, px),
               fit: BoxFit.cover,
               alignment: alignment,
               gaplessPlayback: true,
@@ -411,8 +332,8 @@ class Cover extends StatelessWidget {
               frameBuilder: (_, child, frame, sync) => sync
                   ? child
                   : Stack(fit: StackFit.expand, children: [
-                      const ColoredBox(color: C.card),
-                      AnimatedOpacity(opacity: frame == null ? 0 : 1, duration: const Duration(milliseconds: 300), child: SizedBox.expand(child: child)),
+                      ColoredBox(color: holdColor),
+                      AnimatedOpacity(opacity: frame == null ? 0 : 1, duration: const Duration(milliseconds: 160), child: SizedBox.expand(child: child)),
                     ])),
     );
   }
@@ -453,6 +374,61 @@ class _ShimmerState extends State<Shimmer> with SingleTickerProviderStateMixin {
           ),
         ),
       );
+}
+
+/// One choice out of a few, with a highlight that slides to it.
+class Segmented<T> extends StatelessWidget {
+  final List<(T, String, IconData?)> options;
+  final T? value;
+  final ValueChanged<T> onChanged;
+  final Color fill, on;
+  const Segmented(this.options, this.value, this.onChanged, {super.key, this.fill = C.gold, this.on = C.onGold});
+  @override
+  Widget build(BuildContext context) {
+    final at = options.indexWhere((o) => o.$1 == value);
+    const slide = Duration(milliseconds: 240);
+    return DecoratedBox(
+      decoration: BoxDecoration(color: const Color(0x17FFFFFF), borderRadius: BorderRadius.circular(20)),
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: Stack(children: [
+          Positioned.fill(
+            child: AnimatedAlign(
+              duration: slide,
+              curve: Curves.easeOutCubic,
+              alignment: Alignment(at < 0 ? 0 : -1 + 2 * at / (options.length - 1), 0),
+              child: AnimatedOpacity(
+                duration: slide,
+                opacity: at < 0 ? 0 : 1,
+                child: FractionallySizedBox(widthFactor: 1 / options.length, heightFactor: 1, child: DecoratedBox(decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(16)))),
+              ),
+            ),
+          ),
+          IntrinsicHeight(
+            child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              for (final (i, (v, label, icon)) in options.indexed)
+                Expanded(
+                  child: Bounce(
+                    onTap: () => onChanged(v),
+                    selected: i == at,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(minHeight: icon == null ? 46 : 58),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                        child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                          if (icon != null) Icon(icon, size: 21, color: i == at ? on : C.ink),
+                          FittedBox(fit: BoxFit.scaleDown, child: Text(label, maxLines: 1, style: ts(14, w: FontWeight.w600, color: i == at ? on : C.ink))),
+                        ]),
+                      ),
+                    ),
+                  ),
+                ),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
 }
 
 /// Grey posters shown while the real ones load.
@@ -516,8 +492,8 @@ class _GooglePainter extends CustomPainter {
 
 Route<T> slideRoute<T>(Widget page) => PageRouteBuilder<T>(
       pageBuilder: (_, __, ___) => page,
-      transitionDuration: const Duration(milliseconds: 320),
-      reverseTransitionDuration: const Duration(milliseconds: 260),
+      transitionDuration: const Duration(milliseconds: 260),
+      reverseTransitionDuration: const Duration(milliseconds: 200),
       transitionsBuilder: (_, a, __, child) {
         final c = CurvedAnimation(parent: a, curve: Curves.easeOutCubic);
         return FadeTransition(opacity: c, child: SlideTransition(position: Tween(begin: const Offset(0.06, 0), end: Offset.zero).animate(c), child: child));
@@ -528,7 +504,7 @@ void toast(BuildContext c, String m, {bool error = false, VoidCallback? undo}) =
   ..hideCurrentSnackBar()
   ..showSnackBar(SnackBar(
     content: Text(m, style: ts(14, color: error ? C.danger : C.ink)),
-    duration: Duration(seconds: undo == null ? 3 : 5),
+    duration: Duration(seconds: undo == null ? 2 : 4),
     persist: false,
     action: undo == null ? null : SnackBarAction(label: 'Undo', textColor: C.gold, onPressed: undo),
   ));

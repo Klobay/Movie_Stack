@@ -2,14 +2,69 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'models.dart';
+import 'store.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
 /// Where posters come from. Tests replace it so they need no network.
 ImageProvider Function(String url, int px) posterProvider = (url, px) => ResizeImage(CachedNetworkImageProvider(sized(url, px)), width: px);
+
+/// A poster from TMDB, or one of the few that come with the app.
+ImageProvider posterImage(String url, int px) => url.startsWith('assets/') ? ResizeImage(AssetImage(url), width: px) : posterProvider(url, px);
+
+/// Rebuilds when the library changes, but only while it is on screen. A hidden tab, or a page
+/// under another page, catches up when it comes back.
+class StoreBuilder extends StatefulWidget {
+  final WidgetBuilder builder;
+  const StoreBuilder(this.builder, {super.key});
+  @override
+  State<StoreBuilder> createState() => _StoreBuilderState();
+}
+
+class _StoreBuilderState extends State<StoreBuilder> {
+  bool shown = true;
+  Widget? last;
+
+  @override
+  void initState() {
+    super.initState();
+    store.addListener(_changed);
+  }
+
+  @override
+  void dispose() {
+    store.removeListener(_changed);
+    super.dispose();
+  }
+
+  void _changed() {
+    if (shown && mounted) setState(() => last = null);
+    if (!shown) last = null;
+  }
+
+  @override
+  void didUpdateWidget(StoreBuilder old) {
+    super.didUpdateWidget(old);
+    last = null;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final now = TickerMode.valuesOf(context).enabled;
+    // Coming back into view does not need a rebuild unless something changed meanwhile.
+    if (now == shown) last = null;
+    shown = now;
+  }
+
+  @override
+  Widget build(BuildContext context) => last ??= widget.builder(context);
+}
 
 /// The poster's colours, blurred, behind the top of a screen. Cross-fades when the poster changes.
 ///
@@ -48,7 +103,7 @@ class _PosterGlowState extends State<PosterGlow> {
       image = ready;
       return;
     }
-    final stream = posterProvider(url, 185).resolve(createLocalImageConfiguration(context));
+    final stream = posterImage(url, 185).resolve(createLocalImageConfiguration(context));
     late final ImageStreamListener l;
     l = ImageStreamListener((info, _) async {
       stream.removeListener(l);
@@ -79,16 +134,9 @@ class _PosterGlowState extends State<PosterGlow> {
           child: Stack(fit: StackFit.expand, children: [
             const ColoredBox(color: C.bg),
             AnimatedSwitcher(
-              duration: const Duration(milliseconds: 700),
+              duration: const Duration(milliseconds: 450),
               layoutBuilder: (now, before) => Stack(fit: StackFit.expand, children: [...before, if (now != null) now]),
-              child: image == null
-                  ? const SizedBox.expand()
-                  : RawImage(
-                      key: ValueKey(shown),
-                      image: image,
-                      fit: BoxFit.cover,
-                      filterQuality: FilterQuality.medium,
-                      opacity: AlwaysStoppedAnimation(widget.strength)),
+              child: image == null ? const SizedBox.expand() : RawImage(key: ValueKey(shown), image: image, fit: BoxFit.cover, filterQuality: FilterQuality.medium, opacity: AlwaysStoppedAnimation(widget.strength)),
             ),
             const DecoratedBox(
               decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0x330E0C0D), Color(0x990E0C0D), C.bg], stops: [0, 0.5, 1])),
@@ -98,17 +146,20 @@ class _PosterGlowState extends State<PosterGlow> {
       );
 }
 
+/// The bars share one blur, so a frame never pays for two.
+const barBlur = 14.0;
+
 /// Frosted glass: whatever is behind it shows through, blurred.
 class Glass extends StatelessWidget {
   final Widget child;
   final double radius, blur;
   final Color color;
   final bool border;
-  const Glass({super.key, required this.child, this.radius = 26, this.blur = 22, this.color = const Color(0x9E302A2B), this.border = true});
+  const Glass({super.key, required this.child, this.radius = 26, this.blur = barBlur, this.color = const Color(0x9E302A2B), this.border = true});
   @override
   Widget build(BuildContext context) => ClipRRect(
         borderRadius: BorderRadius.circular(radius),
-        child: BackdropFilter(
+        child: BackdropFilter.grouped(
           filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
           child: DecoratedBox(
             decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(radius), border: border ? Border.all(color: const Color(0x24FFFFFF), width: 0.6) : null),
@@ -128,7 +179,12 @@ class GlassButton extends StatelessWidget {
   Widget build(BuildContext context) => Bounce(
         onTap: onTap,
         label: label,
-        child: SizedBox.square(dimension: 46, child: Glass(radius: 23, blur: 14, child: Center(child: Icon(icon, size: 22, color: active ? C.gold : C.ink)))),
+        child: Container(
+          width: 46,
+          height: 46,
+          decoration: BoxDecoration(color: active ? C.gold : const Color(0xA62A2425), shape: BoxShape.circle),
+          child: Icon(icon, size: 22, color: active ? C.onGold : C.ink),
+        ),
       );
 }
 
@@ -138,10 +194,13 @@ class BlurPage extends StatefulWidget {
   final List<Widget> actions;
   final List<Widget> slivers;
   final String? glow;
+
+  /// Used in place of [glow] when the poster changes while the page stays the same.
+  final ValueListenable<String?>? glowOf;
   final Future<void> Function()? onRefresh;
   final VoidCallback? onNearEnd;
   final bool back;
-  const BlurPage(this.title, {super.key, this.actions = const [], required this.slivers, this.glow, this.onRefresh, this.onNearEnd, this.back = false});
+  const BlurPage(this.title, {super.key, this.actions = const [], required this.slivers, this.glow, this.glowOf, this.onRefresh, this.onNearEnd, this.back = false});
   @override
   State<BlurPage> createState() => _BlurPageState();
 }
@@ -188,7 +247,7 @@ class _BlurPageState extends State<BlurPage> {
       list = RefreshIndicator(color: C.gold, backgroundColor: C.card, edgeOffset: top + 60, onRefresh: widget.onRefresh!, child: list);
     }
     return Stack(children: [
-      Positioned(left: 0, right: 0, top: 0, height: MediaQuery.sizeOf(context).height * 0.62, child: PosterGlow(widget.glow)),
+      Positioned(left: 0, right: 0, top: 0, height: MediaQuery.sizeOf(context).height * 0.62, child: widget.glowOf == null ? PosterGlow(widget.glow) : ValueListenableBuilder(valueListenable: widget.glowOf!, builder: (_, url, __) => PosterGlow(url))),
       Positioned.fill(child: NotificationListener<ScrollNotification>(onNotification: _scrolled, child: list)),
       Positioned(left: 0, right: 0, top: 0, child: BlurBar(widget.title, offset)),
       if (widget.back) Positioned(left: 16, top: top + 12 - 4, child: GlassButton(Icons.arrow_back_rounded, 'Back', () => Navigator.pop(context))),
@@ -215,8 +274,8 @@ class BlurBar extends StatelessWidget {
           if (t == 0) return const SizedBox.shrink();
           return IgnorePointer(
             child: ClipRect(
-              child: BackdropFilter(
-                filter: ui.ImageFilter.blur(sigmaX: 22 * t, sigmaY: 22 * t),
+              child: BackdropFilter.grouped(
+                filter: ui.ImageFilter.blur(sigmaX: barBlur, sigmaY: barBlur),
                 child: DecoratedBox(
                   decoration: BoxDecoration(color: C.bg.withValues(alpha: 0.55 * t), border: Border(bottom: BorderSide(color: Colors.white.withValues(alpha: 0.08 * t), width: 0.6))),
                   child: Opacity(opacity: t, child: child),
@@ -240,18 +299,88 @@ class BlurBar extends StatelessWidget {
 /// How far the open sheet has come up, 0 to 1. The screen behind shrinks by it.
 final _sheetUp = ValueNotifier<double>(0);
 
-/// Wrap a screen in this so that it steps back when a sheet opens over it.
-class Recede extends StatelessWidget {
+/// How far the screen behind a sheet or menu has blurred, 0 to 1.
+final _veil = ValueNotifier<double>(0);
+
+/// Wrap a screen in this so that it blurs, and steps back, when a sheet or menu opens over it.
+///
+/// The blur is one small picture of the screen, taken as the sheet opens, that fades in.
+/// Blurring the live screen again for each frame is what makes sheets stutter on phones.
+class Recede extends StatefulWidget {
   final Widget child;
   const Recede({super.key, required this.child});
+  @override
+  State<Recede> createState() => _RecedeState();
+}
+
+class _RecedeState extends State<Recede> {
+  static final _all = <_RecedeState>[];
+  final _screen = GlobalKey();
+  ui.Image? soft;
+
+  static void freeze() => _all.where((r) => r.mounted && (ModalRoute.of(r.context)?.isActive ?? true)).lastOrNull?._freeze();
+
+  void _freeze() {
+    try {
+      final box = _screen.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      final small = box.toImageSync(pixelRatio: 0.25);
+      // Whole pixels only: a half-covered last column would let the sharp screen show at the edge.
+      final area = Offset.zero & Size((box.size.width * 0.25).floorToDouble(), (box.size.height * 0.25).floorToDouble());
+      final rec = ui.PictureRecorder();
+      Canvas(rec, area)
+        ..drawColor(C.bg, BlendMode.src)
+        ..drawImageRect(small, area, area, Paint()..imageFilter = ui.ImageFilter.blur(sigmaX: 4, sigmaY: 4, tileMode: TileMode.clamp));
+      final pic = rec.endRecording();
+      final done = pic.toImageSync(area.width.toInt(), area.height.toInt());
+      pic.dispose();
+      small.dispose();
+      soft?.dispose();
+      setState(() => soft = done);
+    } catch (e) {
+      debugPrint('motion: no blur this time ($e)');
+    }
+  }
+
+  void _veiled() {
+    if (_veil.value != 0 || soft == null || !mounted) return;
+    final old = soft;
+    setState(() => soft = null);
+    WidgetsBinding.instance.addPostFrameCallback((_) => old?.dispose());
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _all.add(this);
+    _veil.addListener(_veiled);
+  }
+
+  @override
+  void dispose() {
+    _all.remove(this);
+    _veil.removeListener(_veiled);
+    soft?.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) => ColoredBox(
         color: Colors.black,
         child: ValueListenableBuilder(
           valueListenable: _sheetUp,
-          child: RepaintBoundary(child: child),
+          child: Stack(fit: StackFit.expand, children: [
+            RepaintBoundary(key: _screen, child: widget.child),
+            if (soft != null)
+              IgnorePointer(
+                child: ValueListenableBuilder(
+                  valueListenable: _veil,
+                  // Faded through its colour: a new RawImage.opacity alone does not repaint.
+                  builder: (_, v, __) => RawImage(image: soft, fit: BoxFit.fill, filterQuality: FilterQuality.low, color: Color.fromRGBO(255, 255, 255, v), colorBlendMode: BlendMode.modulate),
+                ),
+              ),
+          ]),
           builder: (_, v, child) => Transform.scale(
-            scale: 1 - 0.07 * v,
+            scale: 1 - 0.06 * v,
             child: ClipRRect(borderRadius: BorderRadius.circular(32 * v), clipBehavior: v == 0 ? Clip.none : Clip.antiAlias, child: child),
           ),
         ),
@@ -273,20 +402,26 @@ class SheetRoute<T> extends PopupRoute<T> {
   @override
   String get barrierLabel => 'Close';
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 420);
+  Duration get transitionDuration => const Duration(milliseconds: 320);
   @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 260);
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 220);
 
   double get _shown => _dragged ? controller!.value : Curves.easeOutCubic.transform(controller!.value);
 
   @override
   AnimationController createAnimationController() => super.createAnimationController()..addListener(_report);
 
-  void _report() => _sheetUp.value = _shown;
+  void _report() => _sheetUp.value = _veil.value = _shown;
+
+  @override
+  void install() {
+    _RecedeState.freeze();
+    super.install();
+  }
 
   @override
   void dispose() {
-    _sheetUp.value = 0;
+    _sheetUp.value = _veil.value = 0;
     super.dispose();
   }
 
@@ -341,10 +476,7 @@ class SheetRoute<T> extends PopupRoute<T> {
           return Stack(children: [
             Positioned.fill(
               child: IgnorePointer(
-                child: BackdropFilter(
-                  filter: ui.ImageFilter.blur(sigmaX: 10 * v, sigmaY: 10 * v),
-                  child: ColoredBox(color: Colors.black.withValues(alpha: 0.45 * v)),
-                ),
+                child: ColoredBox(color: Colors.black.withValues(alpha: 0.45 * v)),
               ),
             ),
             Align(
@@ -402,9 +534,27 @@ class LiftMenu extends PopupRoute<void> {
   @override
   String get barrierLabel => 'Close menu';
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 340);
+  Duration get transitionDuration => const Duration(milliseconds: 260);
   @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 220);
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 180);
+
+  @override
+  AnimationController createAnimationController() {
+    final c = super.createAnimationController();
+    return c..addListener(() => _veil.value = Curves.easeOut.transform(c.value));
+  }
+
+  @override
+  void install() {
+    _RecedeState.freeze();
+    super.install();
+  }
+
+  @override
+  void dispose() {
+    _veil.value = 0;
+    super.dispose();
+  }
 
   @override
   Widget buildPage(BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation) => const SizedBox.shrink();
@@ -425,10 +575,7 @@ class LiftMenu extends PopupRoute<void> {
       builder: (context, _) => Stack(children: [
         Positioned.fill(
           child: IgnorePointer(
-            child: BackdropFilter(
-              filter: ui.ImageFilter.blur(sigmaX: 18 * f.value, sigmaY: 18 * f.value),
-              child: ColoredBox(color: Colors.black.withValues(alpha: 0.42 * f.value)),
-            ),
+            child: ColoredBox(color: Colors.black.withValues(alpha: 0.42 * f.value)),
           ),
         ),
         Positioned.fromRect(
@@ -501,7 +648,7 @@ class _Tick extends StatefulWidget {
 }
 
 class _TickState extends State<_Tick> with SingleTickerProviderStateMixin {
-  late final c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1050));
+  late final c = AnimationController(vsync: this, duration: const Duration(milliseconds: 800));
   @override
   void initState() {
     super.initState();
@@ -541,7 +688,13 @@ class _TickPainter extends CustomPainter {
   void paint(Canvas canvas, Size s) {
     final c = s.center(Offset.zero), r = s.width / 2;
     if (ring > 0 && ring < 1) {
-      canvas.drawCircle(c, r * (0.9 + 0.7 * ring), Paint()..color = C.gold.withValues(alpha: 0.5 * (1 - ring))..style = PaintingStyle.stroke..strokeWidth = 6 * (1 - ring) + 1);
+      canvas.drawCircle(
+          c,
+          r * (0.9 + 0.7 * ring),
+          Paint()
+            ..color = C.gold.withValues(alpha: 0.5 * (1 - ring))
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 6 * (1 - ring) + 1);
     }
     canvas.drawCircle(c, r * 0.9, Paint()..color = C.gold);
     final path = Path()
@@ -564,16 +717,16 @@ class _TickPainter extends CustomPainter {
 }
 
 /// The poster keeps its place while it grows into the title page and shrinks back.
-Widget posterFlight(BuildContext _, Animation<double> a, HeroFlightDirection d, BuildContext from, BuildContext to, String? url) => AnimatedBuilder(
+Widget posterFlight(BuildContext _, Animation<double> a, HeroFlightDirection d, BuildContext from, BuildContext to, String? url, [int px = 342]) => AnimatedBuilder(
       animation: a,
-      builder: (_, __) => ClipRRect(borderRadius: BorderRadius.circular(ui.lerpDouble(14, 0, Curves.easeOut.transform(a.value))!), child: Cover(url, radius: 0)),
+      builder: (_, __) => ClipRRect(borderRadius: BorderRadius.circular(ui.lerpDouble(14, 0, Curves.easeOut.transform(a.value))!), child: Cover(url, radius: 0, px: px)),
     );
 
 /// The page fades in around the travelling poster.
 Route<T> titleRoute<T>(Widget page) => PageRouteBuilder<T>(
       pageBuilder: (_, __, ___) => page,
-      transitionDuration: const Duration(milliseconds: 440),
-      reverseTransitionDuration: const Duration(milliseconds: 340),
+      transitionDuration: const Duration(milliseconds: 320),
+      reverseTransitionDuration: const Duration(milliseconds: 260),
       transitionsBuilder: (_, a, __, child) => FadeTransition(opacity: CurvedAnimation(parent: a, curve: const Interval(0, 0.7, curve: Curves.easeOut)), child: child),
     );
 

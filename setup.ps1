@@ -13,7 +13,7 @@ if ($x -notmatch 'auth-callback') {
   $filter = '<intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="moviestack" android:host="auth-callback"/></intent-filter></activity>'
   $x = ([regex]'</activity>').Replace($x, $filter, 1)
   if ($x -notmatch 'android.permission.INTERNET') { $x = $x.Replace('<application', '<uses-permission android:name="android.permission.INTERNET"/><application') }
-  $x = $x -replace 'android:label="[^"]*"', 'android:label="Movie Stack"'
+  $x = $x -replace 'android:label="[^"]*"', 'android:label="MovieStack"'
   Set-Content $f $x
   Write-Host "Deep link added." -ForegroundColor Green
 }

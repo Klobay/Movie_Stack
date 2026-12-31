@@ -36,8 +36,17 @@ class CollectionStore extends ChangeNotifier {
         debugPrint('store: $e');
       });
 
-  Media? byId(MediaType type, int id) => items.where((m) => m.tmdbId == id && m.type == type).firstOrNull;
-  Media? find(Media m) => byId(m.type, m.tmdbId);
+  // Looked up by every poster on screen, so kept until the library changes.
+  List<Media>? _indexed;
+  Map<String, Media> _index = const {};
+  Media? find(Media m) {
+    if (!identical(_indexed, items)) {
+      _indexed = items;
+      _index = {for (final x in items) x.key: x};
+    }
+    return _index[m.key];
+  }
+
   Set<Episode> seen(Media m) => m.isTv ? episodes[m.tmdbId] ?? const {} : const {};
   Episode? next(Media m) => m.isTv ? nextEpisode(m, seen(m)) : null;
   List<WatchEntry> watches(Media m) => log.where((w) => w.mediaKey == m.key).toList()..sort((a, b) => b.day.compareTo(a.day));
@@ -45,13 +54,22 @@ class CollectionStore extends ChangeNotifier {
 
   /// Watched titles, latest watch first, then the ones without a date.
   List<Media> get recentlyWatched {
+    if (identical(_recentFor.$1, items) && identical(_recentFor.$2, log)) return _recent;
+    _recentFor = (items, log);
+    return _recent = _sortRecent();
+  }
+
+  (List<Media>?, List<WatchEntry>?) _recentFor = (null, null);
+  List<Media> _recent = const [];
+  List<Media> _sortRecent() {
     final day = <String, String>{};
     for (final w in log) {
       if (w.day.compareTo(day[w.mediaKey] ?? '') > 0) day[w.mediaKey] = w.day;
     }
     final out = items.where((m) => m.status == WatchStatus.watched).toList();
     final order = {for (final (i, m) in out.indexed) m.key: i};
-    return out..sort((a, b) {
+    return out
+      ..sort((a, b) {
         final c = (day[b.key] ?? '').compareTo(day[a.key] ?? '');
         return c != 0 ? c : order[a.key]!.compareTo(order[b.key]!);
       });
@@ -60,31 +78,54 @@ class CollectionStore extends ChangeNotifier {
   // ---- On this phone
 
   String get _slot => 'library:$_uid';
+  String get _queueSlot => 'queue:$_uid';
+  Timer? _saving;
 
+  /// Unsent changes are written at once. They can rebuild the rest, which follows when things are quiet.
   Future<void> _persist() async {
     final uid = _uid;
     if (uid == null) return;
+    _saving?.cancel();
+    _saving = Timer(const Duration(milliseconds: 700), () => unawaited(saveNow()));
+    await (await SharedPreferences.getInstance()).setString('queue:$uid', jsonEncode(queue));
+  }
+
+  /// Writes the whole library to the phone.
+  Future<void> saveNow() async {
+    _saving?.cancel();
+    _saving = null;
+    final uid = _uid;
+    if (uid == null) return;
+    final slot = _slot;
     final data = jsonEncode({
       'items': [for (final m in items) m.toCache(uid)],
-      'episodes': {for (final e in episodes.entries) '${e.key}': [for (final (s, n) in e.value) [s, n]]},
-      'log': [for (final w in log) [w.id, w.mediaKey, w.day]],
-      'queue': queue,
+      'episodes': {
+        for (final e in episodes.entries)
+          '${e.key}': [
+            for (final (s, n) in e.value) [s, n]
+          ]
+      },
+      'log': [
+        for (final w in log) [w.id, w.mediaKey, w.day]
+      ],
     });
-    await (await SharedPreferences.getInstance()).setString(_slot, data);
+    await (await SharedPreferences.getInstance()).setString(slot, data);
   }
 
   Future<void> _restore() async {
-    final raw = (await SharedPreferences.getInstance()).getString(_slot);
-    if (raw == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_slot), waiting = prefs.getString(_queueSlot);
+    if (raw == null && waiting == null) return;
     try {
-      final j = jsonDecode(raw) as Map<String, dynamic>;
-      final queued = (j['queue'] as List).cast<Op>();
+      final j = jsonDecode(raw ?? '{"items":[],"episodes":{},"log":[]}') as Map<String, dynamic>;
+      // Version 2.0.0 kept unsent changes in the same place as the library.
+      final queued = ((waiting == null ? j['queue'] : jsonDecode(waiting)) as List? ?? const []).cast<Op>();
       final made = queue; // changes made while the file was being read
       items = [for (final r in j['items'] as List) Media.fromRow(r as Map<String, dynamic>)];
       episodes = (j['episodes'] as Map).map((k, v) => MapEntry(int.parse('$k'), {for (final e in v as List) (e[0] as int, e[1] as int)}));
       log = [for (final w in j['log'] as List) WatchEntry('${w[0]}', '${w[1]}', '${w[2]}')];
-      made.forEach(_apply);
       queue = [...queued, ...made];
+      queue.forEach(_apply);
     } catch (e) {
       debugPrint('store: unreadable copy on this phone, loading from the server instead ($e)');
     }
@@ -97,7 +138,12 @@ class CollectionStore extends ChangeNotifier {
     final at = items.indexWhere((m) => m.key == key);
     switch (op['op']) {
       case 'add':
-        if (at < 0) items = [Media.fromRow({...op['row'] as Map<String, dynamic>, 'runtime': op['runtime'], 'seasons': op['seasons']}), ...items];
+        if (at < 0) {
+          items = [
+            Media.fromRow({...op['row'] as Map<String, dynamic>, 'runtime': op['runtime'], 'seasons': op['seasons']}),
+            ...items
+          ];
+        }
       case 'set':
         if (at < 0) return;
         final v = op['set'] as Map<String, dynamic>, m = items[at];
@@ -116,7 +162,10 @@ class CollectionStore extends ChangeNotifier {
         if (type == MediaType.tv) episodes = {...episodes}..remove(id);
       case 'episodes':
         final list = {for (final e in op['list'] as List) (e[0] as int, e[1] as int)}, have = episodes[id] ?? const <Episode>{};
-        episodes = {...episodes, id: op['on'] == true ? {...have, ...list} : have.difference(list)};
+        episodes = {
+          ...episodes,
+          id: op['on'] == true ? {...have, ...list} : have.difference(list)
+        };
       case 'watch':
         if (log.every((w) => w.id != op['log'])) log = [...log, WatchEntry('${op['log']}', key, '${op['day']}')];
       case 'unwatch':
@@ -144,7 +193,13 @@ class CollectionStore extends ChangeNotifier {
         'seasons': m.seasons?.map((k, v) => MapEntry('$k', v)),
       };
   static Op _set(Map<String, dynamic> v) => {'op': 'set', 'set': v};
-  static Op _episodes(bool on, Iterable<Episode> list) => {'op': 'episodes', 'on': on, 'list': [for (final (s, e) in list) [s, e]]};
+  static Op _episodes(bool on, Iterable<Episode> list) => {
+        'op': 'episodes',
+        'on': on,
+        'list': [
+          for (final (s, e) in list) [s, e]
+        ]
+      };
   static Op _watch(String id, DateTime day) => {'op': 'watch', 'log': id, 'day': dayKey(day)};
   static Op _unwatch(String id) => {'op': 'unwatch', 'log': id};
 
@@ -170,17 +225,19 @@ class CollectionStore extends ChangeNotifier {
   Undo setStatus(Media m, WatchStatus s) {
     final before = find(m);
     _do(m, _statusOps(m, s));
-    return () => _do(m, [before == null ? {'op': 'remove'} : _set({'status': before.status!.key})]);
+    return () => _do(m, [
+          before == null ? {'op': 'remove'} : _set({'status': before.status!.key})
+        ]);
   }
 
-  Undo markWatched(Media m, {DateTime? on, double? rating}) {
+  Undo markWatched(Media m, {double? rating}) {
     final before = find(m), id = _uuid();
     final unseen = airedEpisodes(find(m) ?? m).where((e) => !seen(m).contains(e)).toList();
     _do(m, [
       ..._statusOps(m, WatchStatus.watched),
       if (rating != null) _set({'personal_rating': rating}),
       if (m.isTv && unseen.isNotEmpty) _episodes(true, unseen),
-      _watch(id, on ?? DateTime.now()),
+      _watch(id, DateTime.now()),
     ]);
     return () => _do(m, [
           if (before == null)
@@ -193,40 +250,49 @@ class CollectionStore extends ChangeNotifier {
         ]);
   }
 
-  void rate(Media m, double? rating) => _do(m, [_set({'personal_rating': rating})]);
-  void setNote(Media m, String? note) => _do(m, [_set({'note': (note ?? '').trim().isEmpty ? null : note!.trim()})]);
+  void rate(Media m, double? rating) => _do(m, [
+        _set({'personal_rating': rating})
+      ]);
+  void setNote(Media m, String? note) => _do(m, [
+        _set({'note': (note ?? '').trim().isEmpty ? null : note!.trim()})
+      ]);
   void addWatch(Media m, DateTime day) => _do(m, [_watch(_uuid(), day)]);
-  void removeWatch(Media m, WatchEntry w) => _do(m, [_unwatch(w.id)]);
-  void remove(Media m) => _do(m, [{'op': 'remove'}]);
+  void remove(Media m) => _do(m, [
+        {'op': 'remove'}
+      ]);
 
   /// Marks episodes seen or not, and moves the show along: started means Watching, caught up means Watched.
-  /// Returns true when this finished the show.
-  bool setEpisodes(Media m, Iterable<Episode> list, bool on) {
-    final now = find(m), before = seen(m);
+  /// [done] is true when this finished the show.
+  ({bool done, Undo undo}) setEpisodes(Media m, Iterable<Episode> list, bool on) {
+    final now = find(m), before = seen(m), id = _uuid();
     final after = on ? {...before, ...list} : before.difference(list.toSet());
     final all = airedEpisodes(now ?? m);
     final done = on && all.isNotEmpty && all.every(after.contains) && now?.status != WatchStatus.watched;
-    final status = done
-        ? WatchStatus.watched
-        : (now?.status == WatchStatus.watched ? (on ? null : WatchStatus.watching) : (on && now?.status != WatchStatus.watching ? WatchStatus.watching : null));
+    final status = done ? WatchStatus.watched : (now?.status == WatchStatus.watched ? (on ? null : WatchStatus.watching) : (on && now?.status != WatchStatus.watching ? WatchStatus.watching : null));
     _do(m, [
       if (now == null) _add(m, status ?? WatchStatus.watching),
       if (status != null) _set({'status': status.key}),
       _episodes(on, list),
-      if (done) _watch(_uuid(), DateTime.now()),
+      if (done) _watch(id, DateTime.now()),
     ]);
-    return done;
+    final changed = (on ? list.where((e) => !before.contains(e)) : list.where(before.contains)).toList();
+    return (
+      done: done,
+      undo: () => _do(m, [
+            if (now == null)
+              {'op': 'remove'}
+            else ...[
+              if (status != null) _set({'status': now.status!.key}),
+              _episodes(!on, changed),
+              if (done) _unwatch(id),
+            ]
+          ])
+    );
   }
 
   // ---- Server
 
-  static bool _unsent(Object e) =>
-      e is SocketException ||
-      e is TimeoutException ||
-      e is HandshakeException ||
-      e is http.ClientException ||
-      e is AuthException ||
-      (e is PostgrestException && (RegExp(r'^(5\d\d|401|429|(08|40|53|57)[0-9A-Z]{3})$').hasMatch(e.code ?? '') || (e.code ?? '').startsWith('PGRST3') || (e.code ?? '').startsWith('PGRST0')));
+  static bool _unsent(Object e) => e is SocketException || e is TimeoutException || e is HandshakeException || e is http.ClientException || e is AuthException || (e is PostgrestException && (RegExp(r'^(5\d\d|401|429|(08|40|53|57)[0-9A-Z]{3})$').hasMatch(e.code ?? '') || (e.code ?? '').startsWith('PGRST3') || (e.code ?? '').startsWith('PGRST0')));
 
   static bool _notSetUp(Object e) => e is PostgrestException && const {'PGRST204', 'PGRST205', '42P01', '42703'}.contains(e.code);
 
@@ -249,11 +315,15 @@ class CollectionStore extends ChangeNotifier {
       case 'episodes':
         final list = [for (final e in op['list'] as List) (e[0] as int, e[1] as int)];
         if (op['on'] == true) {
-          await sb.from('episode_watches').upsert([for (final (s, e) in list) {...mine(false), 'season': s, 'episode': e}],
-              onConflict: 'user_id,tmdb_id,season,episode', ignoreDuplicates: true);
+          await sb.from('episode_watches').upsert([
+            for (final (s, e) in list) {...mine(false), 'season': s, 'episode': e}
+          ], onConflict: 'user_id,tmdb_id,season,episode', ignoreDuplicates: true);
         } else {
           for (final s in {for (final (s, _) in list) s}) {
-            await sb.from('episode_watches').delete().match({...mine(false), 'season': s}).inFilter('episode', [for (final (x, e) in list) if (x == s) e]);
+            await sb.from('episode_watches').delete().match({...mine(false), 'season': s}).inFilter('episode', [
+              for (final (x, e) in list)
+                if (x == s) e
+            ]);
           }
         }
       case 'watch':
@@ -344,7 +414,7 @@ class CollectionStore extends ChangeNotifier {
       log = [for (final w in watched) WatchEntry('${w['id']}', '${w['media_type']}-${w['tmdb_id']}', '${w['watched_on']}')];
     }
     queue.forEach(_apply);
-    await _persist();
+    await saveNow();
   }
 
   /// Shows the copy on this phone at once, then sends what is waiting and refreshes.
@@ -375,12 +445,15 @@ class CollectionStore extends ChangeNotifier {
         if (uid != _uid) return;
         loading = false;
         notifyListeners();
-        unawaited(_lookUpFacts(uid));
+        _later?.cancel();
+        _later = Timer(const Duration(seconds: 3), () => unawaited(_lookUpFacts(uid)));
       });
 
   final _asked = <String>{};
+  Timer? _later;
 
-  /// Running times, seasons and horror tags come from TMDB, a title at a time.
+  /// Running times, seasons and horror tags come from TMDB, a title at a time. The screens are
+  /// told once in a while and not for each title: redrawing them all is what made the app stutter.
   Future<void> _lookUpFacts(String uid) async {
     var sinceSaved = 0;
     for (final key in [for (final m in items) m.key]) {
@@ -390,34 +463,44 @@ class CollectionStore extends ChangeNotifier {
       final wanted = m.isTv ? m.seasons == null || m.status == WatchStatus.watching : m.runtime == null;
       if (!wanted || !_asked.add(key)) continue;
       try {
-        learn((await Tmdb.detail(m.type, m.tmdbId)).media, save: false);
-        if (++sinceSaved % 20 == 0) await _persist();
+        learn((await Tmdb.detail(m.type, m.tmdbId)).media, quiet: true);
+        if (++sinceSaved % 40 == 0) {
+          notifyListeners();
+          await _persist();
+        }
       } catch (e) {
         if (e is NotOnTmdb) continue;
         _asked.remove(key);
         break;
       }
     }
-    if (uid == _uid && sinceSaved > 0) await _persist();
+    if (uid == _uid && sinceSaved > 0) {
+      notifyListeners();
+      await _persist();
+    }
   }
 
   /// Takes in what TMDB says about a title that is already in the library.
-  void learn(Media d, {bool save = true}) {
+  void learn(Media d, {bool quiet = false}) {
     final at = items.indexWhere((m) => m.key == d.key);
     if (at < 0) return;
     final was = items[at];
     items = [...items]..[at] = was.withFacts(d);
     if (d.horror && !was.horror) {
-      _do(was, [_set({'is_horror': true})]);
-    } else {
+      _do(was, [
+        _set({'is_horror': true})
+      ]);
+    } else if (!quiet) {
       notifyListeners();
-      if (save) unawaited(_persist());
+      unawaited(_persist());
     }
   }
 
   /// Forgets the signed-in person's library in memory. What is saved on the phone stays, so
   /// changes that were still waiting are sent the next time they log in.
   void clear() {
+    if (_saving != null) unawaited(saveNow());
+    _later?.cancel();
     _uid = null;
     items = [];
     episodes = {};
@@ -429,9 +512,13 @@ class CollectionStore extends ChangeNotifier {
   }
 
   Future<void> forgetPhoneCopy() async {
-    final slot = _slot;
+    final slot = _slot, waiting = _queueSlot;
+    _saving?.cancel();
+    _saving = null;
     clear();
-    await (await SharedPreferences.getInstance()).remove(slot);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(slot);
+    await prefs.remove(waiting);
   }
 
   @visibleForTesting
